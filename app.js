@@ -437,9 +437,13 @@ function openGuide() {
   g.innerHTML = `<div class="ghead"><h2 id="g-title" tabindex="-1" autofocus>사용법</h2><button class="gx" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><ul>${rows.map(([v, t, d]) => `<li><div class="gv" aria-hidden="true">${v}</div><div><h3>${t}</h3><p>${d}</p></div></li>`).join('')}</ul><p class="gend"><button class="btn">알겠어요</button></p>`;
   g.querySelectorAll('.gx,.gend .btn').forEach(b => b.onclick = () => g.close());
   g.onclick = e => { if (e.target === g) g.close(); }; g.onclose = () => document.body.classList.remove('still');
-  store.set('guide', '1'); $('b-help').classList.remove('new'); document.body.classList.add('still'); g.showModal(); g.scrollTop = 0;
+  document.body.classList.add('still'); g.showModal(); g.scrollTop = 0;
 }
-$('b-help').onclick = openGuide; if (!store.get('guide')) $('b-help').classList.add('new');
+$('b-help').onclick = openGuide;
+// 한 화면쯤 내려가면 맨 위로 버튼이 나타난다
+const up = $('up'), showUp = () => { const off = window.scrollY < window.innerHeight * .7; up.classList.toggle('off', off); up.tabIndex = off ? -1 : 0; };
+window.addEventListener('scroll', showUp, {passive: true}); showUp();
+up.onclick = () => window.scrollTo({top: 0, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
 
 // ── 공통 ──
 let tt; function toast(t, undo) { const e = $('toast'); e.innerHTML = `<span>${esc(t)}</span>${undo ? '<button class="text">되돌리기</button>' : ''}`; if (undo) e.querySelector('button').onclick = () => { e.hidden = true; Promise.resolve(undo()).catch(x => toast(why(x))); }; e.hidden = false; clearTimeout(tt); tt = setTimeout(() => { e.hidden = true; }, undo ? 7000 : 2600); }

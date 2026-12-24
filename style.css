@@ -19,9 +19,10 @@ a{color:var(--link)}button,input,select,textarea{font:inherit;color:inherit}
 .top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:8px;background:var(--night);color:#fff;padding:env(safe-area-inset-top,0px) max(16px,env(safe-area-inset-right,0px)) 0 max(16px,env(safe-area-inset-left,0px));min-height:56px}
 .brand{color:#fff;text-decoration:none;font-weight:900;font-size:18px;letter-spacing:-.04em;margin-right:auto;padding:12px 0;white-space:nowrap}
 .top nav{display:flex}
-.top nav a{color:#fff;text-decoration:none;font-size:14px;font-weight:700;padding:0 12px;min-height:44px;display:grid;place-items:center;border-radius:999px;white-space:nowrap}
+.top nav a,.top nav button{border:0;background:none;cursor:pointer;color:#fff;text-decoration:none;font-size:14px;font-weight:700;padding:0 12px;min-height:44px;display:grid;place-items:center;border-radius:999px;white-space:nowrap}
 .top nav a[aria-current]{background:#fff;color:#000;min-height:32px;margin:6px 0}
-@media(max-width:420px){.top nav a{padding:0 10px}.brand{font-size:16px}}
+@media(max-width:420px){.top nav a,.top nav button{padding:0 10px}.brand{font-size:16px}}
+@media(max-width:350px){.top nav a,.top nav button{padding:0 7px;font-size:13px}.brand{font-size:15px}}
 
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:9px 24px;border-radius:999px;border:2px solid var(--jade);background:var(--jade);color:#fff;font-size:14px;font-weight:700;line-height:18px;text-decoration:none;cursor:pointer;transition:background-color .3s cubic-bezier(.42,0,0,1),color .3s cubic-bezier(.42,0,0,1)}
 .btn:hover{background:var(--jade-dk)}.btn:disabled{opacity:.55;cursor:default}
@@ -150,11 +151,6 @@ footer{background:var(--night);color:#cfe0dd;padding:32px max(16px,8.333vw) calc
 #newver .x{flex:none;width:48px;display:grid;place-items:center}#newver .x svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
 @keyframes up{from{transform:translateY(140%);opacity:0}}
 @media(prefers-reduced-motion:reduce){#newver{animation:none}}
-.help{position:absolute;z-index:2;top:16px;right:max(16px,8.333vw);display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 14px 4px 5px;border:0;border-radius:999px;background:var(--sand);color:#000;font-size:14px;font-weight:700;cursor:pointer;transition:background-color .3s}
-.help::after{content:"";position:absolute;inset:-6px}.help:hover{background:#fff}
-.help i{width:26px;height:26px;border-radius:50%;background:var(--jade);color:#fff;font-style:normal;font-weight:900;font-size:16px;display:grid;place-items:center}
-.help.new::before{content:"";position:absolute;top:-3px;right:-1px;width:12px;height:12px;border-radius:50%;background:var(--saffron);border:2px solid #fff}
-.hero .eyebrow{padding-right:104px}@media(max-width:859px){.hero .copy h1{margin-top:14px}}@media(min-width:860px){.help{top:24px}.hero .eyebrow{padding-right:0}}
 .still{overflow:hidden}
 #guide{padding:0;width:min(640px,100vw);max-width:100vw}
 #guide[open]{animation:sheet .45s cubic-bezier(.2,.9,.25,1) both}@keyframes sheet{from{transform:translateY(48px);opacity:0}}
@@ -176,3 +172,9 @@ footer{background:var(--night);color:#cfe0dd;padding:32px max(16px,8.333vw) calc
 .gend{padding:20px 20px calc(20px + env(safe-area-inset-bottom,0px))}.gend .btn{width:100%}
 @media(max-width:640px){#guide{margin:auto 0 0;width:100vw;border-radius:16px 16px 0 0;max-height:calc(100dvh - 40px)}#guide li{grid-template-columns:92px minmax(0,1fr);gap:14px;padding:16px}}
 @media(prefers-reduced-motion:reduce){#guide[open]{animation:none}}
+#up{position:fixed;z-index:40;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));width:48px;height:48px;border-radius:50%;border:2px solid #fff;background:var(--jade);color:#fff;box-shadow:0 6px 18px rgba(0,20,20,.32);cursor:pointer;display:grid;place-items:center;transition:opacity .25s,transform .25s,visibility .25s}
+#up:hover{background:var(--jade-dk)}#up.off{opacity:0;visibility:hidden;transform:translateY(12px)}
+#up svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+/* 사파리 하단 주소창에 가리지 않도록 가장 작은 화면 높이를 기준으로 띄운다 */
+@supports(height:100svh){#up,#toast,#newver{bottom:auto;top:calc(100svh - 16px - env(safe-area-inset-bottom,0px))}#toast,#newver{translate:-50% -100%}#up{translate:0 -100%}}
+body:has(#newver) #up{margin-top:-88px;margin-bottom:88px}body:has(#toast:not([hidden])) #up{margin-top:-60px;margin-bottom:60px}
