@@ -140,8 +140,13 @@ function effWith(l, liveOf, now) {
   return e;
 }
 
+// 쉬는 날에 놀러 가거나 한국에 가는 일정. 시각이 비어 있으면 그날 하루 종일 그 도시에 있는 것으로 본다.
+function buildPlans(raw, city) {
+  return (raw || []).map(p => { const c = city(p.code), d0 = toUTC(p.a, '00:00', 0, c.tz), d1 = toUTC(p.z, '00:00', 1, c.tz); return {...p, c, d0, d1, from: toUTC(p.a, p.at, 0, c.tz) || d0, to: toUTC(p.z, p.zt, 0, c.tz) || d1, kr: c.country === '대한민국', key: `p:${p.code}_${p.a}_${p.z}`}; }).filter(p => p.to > p.from).sort((x, y) => x.from - y.from);
+}
+
 // 이 시각에 그녀는 무엇을 하고 있나
-function whereNow(now, legs, trips, days, liveOf) {
+function whereNow(now, legs, trips, days, liveOf, plans) {
   const eff = l => effWith(l, liveOf, now);
   for (const l of legs) {
     const e = eff(l), ds = l.ds || l.dep - HOUR, st = l.trip.stops[l.trip.legs.indexOf(l) - 1];
@@ -159,6 +164,8 @@ function whereNow(now, legs, trips, days, liveOf) {
     if (s.kind === 'layover' && now >= s.from && now < s.to) return {s: 'stay', code: s.code, trip: t, stop: s, leg: n, eff: n && eff(n)};
   }
   const next = legs.find(l => (l.ds || l.dep) > now && !eff(l).cancel) || null;
+  const p = (plans || []).find(x => now >= x.d0 && now < x.d1);
+  if (p) return {s: now < p.from ? 'go' : now < p.to ? 'away' : 'back', code: now < p.to ? p.code : BASE, plan: p, next};
   const today = days[dateKey(now, 'Asia/Hong_Kong')], it = today && today[0];
   const known = today !== undefined;
   return {s: it && it.t === 'leave' ? 'leave' : it && it.t === 'off' ? 'off' : it && it.t === 'etc' ? 'etc' : known ? 'home' : 'none', code: BASE, item: it, leg: next, trip: next && next.trip, eff: next && eff(next)};
@@ -186,4 +193,4 @@ function fillTimes(items, city, block) {
   });
   return items;
 }
-if (typeof module !== 'undefined') module.exports = {toUTC, tzOffset, hm, mdw, dateKey, addDays, dayDiff, span, ro, josa, distKm, buildLegs, buildTrips, parseHk, effective, effWith, whereNow, fillTimes, fraction, parts};
+if (typeof module !== 'undefined') module.exports = {toUTC, tzOffset, hm, mdw, dateKey, addDays, dayDiff, span, ro, josa, distKm, buildLegs, buildTrips, buildPlans, parseHk, effective, effWith, whereNow, fillTimes, fraction, parts};
