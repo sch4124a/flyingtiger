@@ -444,9 +444,10 @@ function renderCity(code) {
     const cv = $('cmap'), draw = () => c.lat != null && drawMap(cv, {x: 0, y: 30, w: cv.clientWidth, h: cv.clientHeight * .5}, {now, a: code === BASE ? null : city(BASE), b: c}); draw(); landReady.then(draw); return;
   }
   const n = {}, go = new Set(S.plans.map(p => p.code)); S.trips.forEach(t => { n[t.code] = (n[t.code] || 0) + 1; });
-  const card = c => `<a href="#city-${c.code}" class="${n[c.code] || go.has(c.code) ? 'mine' : ''}"><b>${esc(c.name)}</b><span>${c.unknown ? c.code : `${hm(now, c.tz)} ${dayWord(now, c.tz)}<br>`}${n[c.code] ? `비행 ${n[c.code]}번` : go.has(c.code) ? '놀러 가는 곳' : esc(c.country)}</span></a>`;
+  const near = new Set([...(S.trips.length ? [BASE] : []), ...Object.keys(n), ...go]);
+  const card = c => `<a href="#city-${c.code}" class="${near.has(c.code) ? 'mine' : ''}"><b>${esc(c.name)}</b><span>${c.unknown ? c.code : `${hm(now, c.tz)} ${dayWord(now, c.tz)}<br>`}${c.code === BASE && near.has(BASE) ? '늘 출발하는 곳' : n[c.code] ? `비행 ${n[c.code]}번` : go.has(c.code) ? '놀러 가는 곳' : esc(c.country)}</span></a>`;
   const q = S.find.trim().toLowerCase(), all = [...Object.keys(CITIES), ...Object.keys(window.EXTRA)].map(city), hit = c => !q || (c.name + c.country + c.code).toLowerCase().includes(q);
-  const mine = [...new Set([...Object.keys(n), ...go])].map(city).filter(hit), rest = all.filter(c => !n[c.code] && !go.has(c.code) && hit(c)).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  const mine = [...near].map(city).filter(hit), rest = all.filter(c => !near.has(c.code) && hit(c)).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   const body = `${mine.length ? `<h3 style="margin-top:28px">스케줄에 있는 도시</h3><div class="places">${mine.map(card).join('')}</div>` : ''}${rest.length ? `<h3 style="margin-top:32px">다른 도시</h3><div class="places">${rest.map(card).join('')}</div>` : ''}${mine.length + rest.length ? '' : '<p class="lead">찾는 도시가 없어요.</p>'}`;
   if (!$('find')) { el.innerHTML = '<div class="band"><h2>어떤 도시에 가나요</h2><div class="find"><input id="find" type="search" placeholder="도시나 나라 이름" aria-label="도시 찾기"></div><div id="places"></div></div>'; $('find').value = S.find; $('find').oninput = e => { S.find = e.target.value; renderCity(); }; }
   $('places').innerHTML = body;
