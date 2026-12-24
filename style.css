@@ -150,3 +150,29 @@ footer{background:var(--night);color:#cfe0dd;padding:32px max(16px,8.333vw) calc
 #newver .x{flex:none;width:48px;display:grid;place-items:center}#newver .x svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
 @keyframes up{from{transform:translateY(140%);opacity:0}}
 @media(prefers-reduced-motion:reduce){#newver{animation:none}}
+.help{position:absolute;z-index:2;top:16px;right:max(16px,8.333vw);display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 14px 4px 5px;border:0;border-radius:999px;background:var(--sand);color:#000;font-size:14px;font-weight:700;cursor:pointer;transition:background-color .3s}
+.help::after{content:"";position:absolute;inset:-6px}.help:hover{background:#fff}
+.help i{width:26px;height:26px;border-radius:50%;background:var(--jade);color:#fff;font-style:normal;font-weight:900;font-size:16px;display:grid;place-items:center}
+.help.new::before{content:"";position:absolute;top:-3px;right:-1px;width:12px;height:12px;border-radius:50%;background:var(--saffron);border:2px solid #fff}
+.hero .eyebrow{padding-right:104px}@media(max-width:859px){.hero .copy h1{margin-top:14px}}@media(min-width:860px){.help{top:24px}.hero .eyebrow{padding-right:0}}
+.still{overflow:hidden}
+#guide{padding:0;width:min(640px,100vw);max-width:100vw}
+#guide[open]{animation:sheet .45s cubic-bezier(.2,.9,.25,1) both}@keyframes sheet{from{transform:translateY(48px);opacity:0}}
+.ghead{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;background:var(--jade);color:#fff;padding:14px 10px 14px 20px}.ghead h2{font-size:28px;outline:0}
+.gx{width:44px;height:44px;border:0;background:none;color:inherit;cursor:pointer;display:grid;place-items:center}.gx svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}.ghead :focus-visible{outline-color:#fff}
+#guide li{display:grid;grid-template-columns:104px minmax(0,1fr);gap:16px;align-items:center;padding:18px 20px;border-bottom:1px solid var(--line)}
+#guide li h3{font-size:19px}#guide li p{margin-top:4px;font-size:16px;line-height:1.55}
+.gv{display:grid;place-items:center;height:84px;border-radius:12px;background:var(--tile);overflow:hidden}
+.gtab{display:inline-block;background:var(--ink);color:var(--bg);border-radius:999px;font-size:13px;font-weight:700;line-height:20px;padding:1px 10px;margin-right:2px;vertical-align:1px}
+.gmap{width:100%;height:100%;background:#005453;display:flex;align-items:center;padding:0 10px}.gmap u{flex:1;border-top:3px solid #fff}.gmap s{flex:1;border-top:3px dotted rgba(255,255,255,.8)}.gmap i{width:34px;height:34px;border-radius:50%;background:var(--saffron);box-shadow:0 0 0 2px #fff;display:grid;place-items:center}.gmap svg{width:22px;height:22px;fill:#fff}
+.gbtn{display:flex;align-items:center;gap:5px;border-radius:999px;background:var(--jade);color:#fff;font-size:13px;font-weight:700;padding:8px 9px;white-space:nowrap}.gbtn svg,.btn svg{flex:none}.gbtn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.gtime b{display:block;font-size:28px;font-weight:900;letter-spacing:-.04em;line-height:1.1}.gtime small{font-size:13px;color:var(--soft)}
+.gpills{display:grid;gap:6px;justify-items:center}
+.gcards{display:flex;gap:5px}.gcards i{width:30px;height:48px;border-radius:5px;background:var(--line)}.gcards i:first-child{background:var(--jade)}
+.gcal{display:grid;grid-template-columns:repeat(4,18px);gap:4px}.gcal i{height:22px;border-radius:4px;background:var(--line)}.gcal .turn{background:#c1b49a}.gcal .layover{background:var(--jade)}.gcal .leave{background:light-dark(#e2d6b4,#4a4127)}
+.gcity{width:100%;height:100%;background:var(--jade);color:#fff;display:grid;align-items:end;padding:10px 12px}.gcity b{font-size:22px;font-weight:900;letter-spacing:-.04em;line-height:1}
+.glock svg{width:40px;height:40px;fill:none;stroke:var(--link);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.ghome img{width:52px;height:52px;border-radius:12px;display:block}
+.gend{padding:20px 20px calc(20px + env(safe-area-inset-bottom,0px))}.gend .btn{width:100%}
+@media(max-width:640px){#guide{margin:auto 0 0;width:100vw;border-radius:16px 16px 0 0;max-height:calc(100dvh - 40px)}#guide li{grid-template-columns:92px minmax(0,1fr);gap:14px;padding:16px}}
+@media(prefers-reduced-motion:reduce){#guide[open]{animation:none}}

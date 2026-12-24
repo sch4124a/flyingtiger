@@ -172,7 +172,7 @@ function sourceLine(v, now) {
   const p = e.pos, H = home();
   if (v.s === 'air' && p && p.fresh) return `${hm(p.at, H)} 기준 실제 위치예요. 고도 ${Math.round(p.alt * .3048 / 100) * 100}m, 시속 ${Math.round(p.gs * 1.852 / 10) * 10}km, 남은 거리 ${Math.round(p.left / 10) * 10}km.`;
   if (e.hk && e.hk.ms) return `홍콩공항 기록: ${esc(e.hk.ko)}${v.leg.from === BASE ? ` (예정 ${hm(v.leg.dep, 'Asia/Hong_Kong')})` : ` (예정 ${hm(v.leg.arr, 'Asia/Hong_Kong')})`}, 홍콩 시각.`;
-  if (v.s === 'air') return '예정 시각으로 계산한 위치예요. 실시간 확인을 누르면 실제 위치로 바뀌어요.';
+  if (v.s === 'air') return `예정 시각으로 계산한 위치예요. ${liveOf(v.leg) ? '새로고침을' : '실시간 확인을'} 누르면 실제 위치를 찾아봐요.`;
   return '';
 }
 function renderNow() {
@@ -419,6 +419,27 @@ function editDay(date, items, done) {
   };
   paintD(); d.showModal();
 }
+
+// ── 사용법 ──
+function openGuide() {
+  const g = $('guide'), H = homeName(), tab = n => `<span class="gtab">${n}</span>`, plane = '<svg viewBox="-12 -12 24 24"><path d="M11 0Q10-1.8 6-1.8H3L-2-9.5h-2.4L-2-1.8l-4 .2L-8-4h-1.6L-8.4 0-9.6 4H-8l2-2.4 4 .2-2.4 7.7H-2L3 1.8h3Q10 1.8 11 0Z"/></svg>';
+  const rows = [
+    [`<div class="gmap"><u></u><i>${plane}</i><s></s></div>`, '지금 어디 있는지', `${tab('지금')} 화면 맨 위에 비행 중인지, 쉬는 중인지 나와요. 빨간 비행기가 지금 위치, 실선이 지나온 길, 점선이 남은 길이에요.`],
+    [`<span class="gbtn">${ACT.re}새로고침</span>`, '실제 위치와 지연', '비행 중에 화면을 열어 두면 3분쯤마다 저절로 바뀌어요. 바로 보고 싶으면 이 버튼을 누르세요. 바다 위에서는 신호가 끊겨서 예정 시각으로 계산한 위치가 나올 수 있어요.'],
+    ['<div class="gtime"><b>15:25</b><small>' + H + ' 16:25</small></div>', '시각 보는 법', `큰 글씨는 그 도시의 현지 시각이고, 아래 작은 글씨는 ${H} 시각이에요. "예상"과 "추정"이 붙은 시각은 조금 달라질 수 있어요.`],
+    ['<div class="gpills"><span class="pill turn">턴</span><span class="pill layover">레이오버</span></div>', '턴과 레이오버', '턴은 도착했다가 바로 돌아오는 비행이고, 레이오버는 그 도시에서 자고 오는 비행이에요.'],
+    ['<div class="gcards"><i></i><i></i><i></i></div>', '다른 비행 보기', '지도 아래 카드를 옆으로 넘기다가 누르면 그 비행이 나와요. "지금으로"를 누르면 돌아와요.'],
+    ['<div class="gcal">' + ['turn', '', 'layover', 'layover', '', 'leave', 'leave', 'leave'].map(c => `<i class="${c}"></i>`).join('') + '</div>', '한 달 일정', `${tab('일정')}에서 달력으로 봐요. 초록은 레이오버, 모래색은 턴이에요. 날짜를 누르면 그 비행을 찾아 줘요.`],
+    ['<div class="gcity"><b>도시</b></div>', '어떤 도시인지', `${tab('도시')}에서 지금 몇 시인지, 뭐가 맛있고 유명한지 볼 수 있어요.`],
+    WEB ? ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z"/></svg></div>', '스케줄 고치기', `${tab('수정')}에서 비밀번호를 넣으면 고칠 수 있어요. 비밀번호를 몰라도 보는 건 모두 할 수 있어요.`] :
+      ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7"/></svg></div>', '스케줄 넣기', `${tab('입력')}에 스케줄 캡처를 올리면 Claude가 읽어요. 저장하면 공유 링크에도 나와요.`]];
+  if (WEB) rows.push(['<div class="ghome"><img src="icon.png" alt=""></div>', '앱처럼 쓰기', '아이폰은 Safari의 공유 메뉴에서, 안드로이드는 Chrome 메뉴에서 "홈 화면에 추가"를 누르면 아이콘이 생겨요. 카카오톡에서 열었다면 먼저 Safari나 Chrome으로 열어 주세요.']);
+  g.innerHTML = `<div class="ghead"><h2 id="g-title" tabindex="-1" autofocus>사용법</h2><button class="gx" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><ul>${rows.map(([v, t, d]) => `<li><div class="gv" aria-hidden="true">${v}</div><div><h3>${t}</h3><p>${d}</p></div></li>`).join('')}</ul><p class="gend"><button class="btn">알겠어요</button></p>`;
+  g.querySelectorAll('.gx,.gend .btn').forEach(b => b.onclick = () => g.close());
+  g.onclick = e => { if (e.target === g) g.close(); }; g.onclose = () => document.body.classList.remove('still');
+  store.set('guide', '1'); $('b-help').classList.remove('new'); document.body.classList.add('still'); g.showModal(); g.scrollTop = 0;
+}
+$('b-help').onclick = openGuide; if (!store.get('guide')) $('b-help').classList.add('new');
 
 // ── 공통 ──
 let tt; function toast(t, undo) { const e = $('toast'); e.innerHTML = `<span>${esc(t)}</span>${undo ? '<button class="text">되돌리기</button>' : ''}`; if (undo) e.querySelector('button').onclick = () => { e.hidden = true; Promise.resolve(undo()).catch(x => toast(why(x))); }; e.hidden = false; clearTimeout(tt); tt = setTimeout(() => { e.hidden = true; }, undo ? 7000 : 2600); }
