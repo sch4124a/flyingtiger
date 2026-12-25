@@ -91,11 +91,10 @@ async function saveDays(map, msg) {
   await put({op: 'save', days: map});
   toast(msg || '저장했어요', () => saveDays(Object.fromEntries(Object.entries(before).map(([k, v]) => [k, v || []])), '되돌렸어요'));
 }
-// 고친 내용을 서버에 보낸다. 비밀번호를 확인한 화면에서만 된다
-async function put(body) {
-  try { const j = WEB ? await call({...body, tok: S.tok}) : await owner(body); S.at = Date.now(); if (!WEB) { store.set('live', '1'); await mirror(j); } take(j); return j; }
-  catch (e) { if (WEB && e && e.code === 'again') { S.pinNote = why(e); S.at = Date.now(); take(shown()); } throw e; }
-}
+// 비밀번호를 확인한 화면에서만 되는 요청. 확인한 지 오래되었으면 다시 묻는 화면으로 돌린다
+async function gate(go) { try { return await go(); } catch (e) { if (WEB && e && e.code === 'again') { S.pinNote = why(e); S.at = Date.now(); take(shown()); } throw e; } }
+// 고친 내용을 서버에 보낸다
+const put = body => gate(async () => { const j = WEB ? await call({...body, tok: S.tok}) : await owner(body); S.at = Date.now(); if (!WEB) { store.set('live', '1'); await mirror(j); } take(j); return j; });
 async function savePlan(p, msg) {
   const old = p.gone ? S.rawPlans.find(x => x.id === p.gone) : p.id && S.rawPlans.find(x => x.id === p.id), had = new Set(S.rawPlans.map(x => x.id));
   const j = await put({op: 'plan', plan: p}), now = p.gone || p.id ? null : j.plans.find(x => !had.has(x.id));
@@ -118,7 +117,7 @@ const ERR = {
   not_granted: '연결을 허용하지 않아서 예정 시각으로 보여 드려요.', approval_required: '연결 허용이 필요해요. 버튼을 다시 누르고 허용을 선택해 주세요.',
   not_in_manifest: '연결을 허용하지 않아서 예정 시각으로 보여 드려요.', consent_required: '연결 허용이 필요해요. 버튼을 다시 누르고 허용을 선택해 주세요.',
   server_not_connected: 'Claude 설정의 커넥터에서 Supabase 연결을 확인해 주세요.', needs_reauth: 'Claude 설정의 커넥터에서 Supabase에 다시 로그인해 주세요.',
-  tool_error: '추적 서버가 쉬고 있을 수 있어요. Supabase에서 flight-tracker 프로젝트를 깨워 주세요.', blocked_by_policy: '이 화면에서는 실시간 연결을 쓸 수 없어요.'};
+  tool_error: '추적 서버가 쉬고 있을 수 있어요. Supabase에서 이 프로젝트를 깨워 주세요.', blocked_by_policy: '이 화면에서는 실시간 연결을 쓸 수 없어요.'};
 const inWindow = l => { const n = Date.now(); return n > l.dep - 26 * HOUR && l.dep > n - 40 * DAY; };
 async function refresh(l, quiet) {
   if (S.busy) return; S.busy = true; if (!quiet) S.note = '공항 기록과 위치를 확인하고 있어요.'; render();
@@ -434,7 +433,7 @@ function renderPlan() {
 function renderCity(code) {
   const el = $('cities'), now = Date.now();
   if (code) {
-    const c = city(code), ts = S.trips.filter(t => t.code === code), ps = S.plans.filter(p => p.code === code);
+    const c = city(code), ts = S.trips.filter(t => t.stops.some(s => s.code === code)), ps = S.plans.filter(p => p.code === code);
     el.innerHTML = `<div class="chead"><canvas id="cmap" role="img" aria-label="${esc(c.name)} 지도"></canvas><div><a class="text" style="display:inline-grid;place-items:center" href="#city">모든 도시</a><h1>${esc(c.name)}</h1><p class="sub">${esc(c.country)}${c.unknown ? '' : `, 지금 ${mdw(now, c.tz)} ${hm(now, c.tz)}. ${tzDiff(c.tz, now)}`}</p></div></div>
     <div class="band tilesband" style="padding-top:32px">${c.unknown ? `<p class="lead">아직 안내가 없는 도시예요.</p>${WEB ? '' : '<p style="margin-top:16px"><button class="btn" id="b-guide">Claude에게 안내 써 달라고 하기</button></p>'}<p id="g-note" class="soft" role="status"></p>` : `<div class="car" style="margin-top:0" tabindex="0" aria-label="${esc(c.name)} 안내">${tilesHtml(c)}</div>`}</div>
     ${ts.length ? `<div class="band" style="padding-top:0"><h2>${esc(nick())}의 ${esc(c.name)} 비행</h2><div class="trips">${ts.map(t => tripCard(t, now)).join('')}</div></div>` : ''}`;
@@ -443,7 +442,7 @@ function renderCity(code) {
     if ($('b-guide')) $('b-guide').onclick = () => writeGuide(code);
     const cv = $('cmap'), draw = () => c.lat != null && drawMap(cv, {x: 0, y: 30, w: cv.clientWidth, h: cv.clientHeight * .5}, {now, a: code === BASE ? null : city(BASE), b: c}); draw(); landReady.then(draw); return;
   }
-  const n = {}, go = new Set(S.plans.map(p => p.code)); S.trips.forEach(t => { n[t.code] = (n[t.code] || 0) + 1; });
+  const n = {}, go = new Set(S.plans.map(p => p.code)); S.trips.forEach(t => new Set(t.stops.map(s => s.code)).forEach(c => { n[c] = (n[c] || 0) + 1; }));
   const near = new Set([...(S.trips.length ? [BASE] : []), ...Object.keys(n), ...go]);
   const card = c => `<a href="#city-${c.code}" class="${near.has(c.code) ? 'mine' : ''}"><b>${esc(c.name)}</b><span>${c.unknown ? c.code : `${hm(now, c.tz)} ${dayWord(now, c.tz)}<br>`}${c.code === BASE && near.has(BASE) ? '늘 출발하는 곳' : n[c.code] ? `비행 ${n[c.code]}번` : go.has(c.code) ? '놀러 가는 곳' : esc(c.country)}</span></a>`;
   const q = S.find.trim().toLowerCase(), all = [...Object.keys(CITIES), ...Object.keys(window.EXTRA)].map(city), hit = c => !q || (c.name + c.country + c.code).toLowerCase().includes(q);
@@ -463,11 +462,11 @@ async function writeGuide(code) {
 }
 
 // ── 입력 화면 ──
-const itemText = it => it.t === 'fly' ? `${it.no} ${city(it.from).name} → ${city(it.to).name}, ${it.dep || '?'} ~ ${it.arr || '?'}${it.arrOff ? ` (${it.arrOff > 1 ? '이틀 뒤' : '다음 날'})` : ''}` : it.n ? it.n + (it.code ? ` (${it.code})` : '') : (it.t === 'off' ? '휴무' : it.t === 'leave' ? '휴가' : '근무 코드') + (it.code ? ` ${it.code}` : '');
+const itemText = it => it.t === 'fly' ? `${it.no || '편명 모름'} ${city(it.from).name} → ${city(it.to).name}, ${it.dep || '?'} ~ ${it.arr || '?'}${it.arrOff ? ` (${it.arrOff > 1 ? '이틀 뒤' : '다음 날'})` : ''}` : it.n ? it.n + (it.code ? ` (${it.code})` : '') : (it.t === 'off' ? '휴무' : it.t === 'leave' ? '휴가' : '근무 코드') + (it.code ? ` ${it.code}` : '');
 const dayRows = (days, tag) => Object.keys(days).sort().map(k => { const [, m, d] = k.split('-').map(Number); return `<li><span class="num">${m}/${d} ${WD[new Date(k + 'T00:00Z').getUTCDay()]}</span><span>${days[k].length ? days[k].map(mean).map(itemText).map(esc).join('<br>') : '<span class="soft">비어 있음</span>'}</span><button class="text" data-${tag}="${k}">고치기</button></li>`; }).join('');
 // 읽은 하루: 사진과 견주기 쉽게 출퇴근 시각을 보여 주고, 확인할 곳을 적는다
 const late = n => n ? ` (${n > 1 ? '이틀 뒤' : '다음 날'})` : '';
-const readText = it => it.t !== 'fly' ? esc(itemText(mean(it))) : `${esc(it.no)} ${esc(city(it.from).name)} → ${esc(city(it.to).name)}<small>${[it.ds && `출근 ${it.ds}`, it.de && `퇴근 ${it.de}${late(it.deOff)}`].filter(Boolean).join(', ') || `${it.dep || '?'} ~ ${it.arr || '?'}${late(it.arrOff)}`}</small>`;
+const readText = it => it.t !== 'fly' ? esc(itemText(mean(it))) : `${esc(it.no || '편명 모름')} ${esc(city(it.from).name)} → ${esc(city(it.to).name)}<small>${[it.ds && `출근 ${it.ds}`, it.de && `퇴근 ${it.de}${late(it.deOff)}`].filter(Boolean).join(', ') || `${it.dep || '?'} ~ ${it.arr || '?'}${late(it.arrOff)}`}</small>`;
 const sameDay = (a, b) => { const f = l => JSON.stringify((l || []).map(x => x.t === 'fly' ? [x.no, x.from, x.to, x.ds, x.dep, x.arr, x.de, +(x.depOff || 0), +(x.arrOff || 0), +(x.deOff || 0)] : [x.t, x.code || ''])); return f(a) === f(b); };
 const draftRows = () => Object.keys(S.draft).sort().map(k => { const [, m, d] = k.split('-').map(Number), its = S.draft[k], old = S.raw[k], w = (S.doubt || {})[k] || [], say = [...w.filter(x => /요$/.test(x)), ...(w.some(x => !/요$/.test(x)) ? [`${w.filter(x => !/요$/.test(x)).join(', ')} 확인`] : [])], tag = say.length ? `<em class="chk1">${say.map(esc).join('<br>')}</em>` : !old ? '' : sameDay(old, its) ? '' : '<em class="chg">바뀜</em>'; return `<li class="${say.length ? 'look' : ''}"><span class="num">${m}/${d} ${WD[new Date(k + 'T00:00Z').getUTCDay()]}</span><span>${its.length ? its.map(i => `<div>${readText(i)}</div>`).join('') : '<span class="soft">비어 있음</span>'}${tag}</span><button class="text" data-dr="${k}">고치기</button></li>`; }).join('');
 let inputKey = '';
@@ -486,7 +485,7 @@ function renderInput(force) {
   const soon = S.plans.filter(p => p.to > Date.now());
   el.innerHTML = `<h2>${WEB ? '스케줄 고치기' : '스케줄 넣기'}</h2><div class="box shotbox"><h3>사진으로 한 번에</h3><p>${WEB ? '회사 앱 달력이나 근무표를 캡처해서 올리면 저절로 채워져요. 저장하기 전에 확인할 수 있고, 사진은 이 기기 안에서만 읽어요.' : '회사 앱 화면이나 PDF 표를 캡처해서 올리면 Claude가 읽어요. 저장하기 전에 확인할 수 있어요.'}</p><label class="drop" id="drop"><input type="file" id="shots" accept="image/png,image/jpeg,image/webp" multiple ${S.busy ? 'disabled' : ''}><span>${S.busy ? '읽는 중' : '사진 고르기'}</span><span class="soft" style="font-weight:400;font-size:14px">여러 장을 한꺼번에 골라도 돼요</span></label><p id="shot-note" class="soft" role="status">${esc(S.shotNote || '')}</p></div>${askBox()}<div class="cols">
   <div class="box"><h3>놀러 가거나 한국 가는 날</h3><p>쉬는 날에 어디 가는지 넣으면 지금 있는 곳, 옷차림, 챙길 옷이 같이 바뀌어요.</p><p class="duo"><button class="btn" data-np="kr">한국 가기</button><button class="btn" data-np="go">놀러 가기</button></p>${soon.length ? `<ul class="soon">${soon.map(p => `<li><span><b>${esc(p.c.name)}</b>${ownTag(p)}<br>${planDays(p)}</span><button class="text" data-pe="${esc(p.id || '')}">고치기</button></li>`).join('')}</ul>` : ''}</div>
-  <div class="box"><h3>직접 넣기</h3><p>하루치를 넣거나 바뀐 비행을 고칠 때 쓰세요. 저장하면 공유 링크에도 바로 보여요.</p><p><button class="btn" id="b-add">하루 추가</button></p></div>
+  <div class="box"><h3>직접 넣기</h3><p>하루치를 넣거나 바뀐 비행을 고칠 때 쓰세요. 편명을 몰라도 출발지와 도착지, 시각으로 찾아 줘요. 저장하면 공유 링크에도 바로 보여요.</p><p><button class="btn" id="b-add">하루 추가</button></p></div>
   ${S.url ? `<div class="box"><h3>공유 링크</h3><p>로그인 없이 볼 수 있어요. 이 주소를 아는 사람은 누구나 볼 수 있으니 가족에게만 보내 주세요.</p><p style="overflow-wrap:anywhere"><a href="${esc(/^https:\/\//.test(S.url) ? S.url : '')}">${esc(S.url)}</a></p><p><button class="btn" id="b-url">주소 복사</button></p></div>` : ''}${prefs}</div>
   ${S.draft ? draftBox() : ''}
   <div style="margin-top:48px" class="monthbar"><h2>저장된 스케줄</h2>${months.map(x => `<button class="btn small ${x === m ? '' : 'line'}" data-m="${x}">${+x.slice(5)}월</button>`).join('')}</div>${m ? `<ul class="days">${dayRows(S.months[m].days || {}, 'ed')}</ul>` : '<p class="lead">아직 저장된 스케줄이 없어요.</p>'}${knownBox()}`;
@@ -494,11 +493,11 @@ function renderInput(force) {
   if (S.url) $('b-url').onclick = async () => { try { await navigator.clipboard.writeText(S.url); toast('주소를 복사했어요'); } catch { toast('주소를 길게 눌러 복사해 주세요'); } };
   const drop = $('drop'); if (drop) { $('shots').onchange = e => readShots([...e.target.files]);
   drop.ondragover = e => e.preventDefault(); drop.ondrop = e => { e.preventDefault(); readShots([...e.dataTransfer.files]); }; }
-  $('b-add').onclick = () => editDay('', [], (it, k) => saveDays({[k]: it}).then(() => askNew({[k]: it})));
+  $('b-add').onclick = () => editDay('', [], (it, k, n) => saveDays({[k]: it}, n).then(() => askNew({[k]: it})));
   setPrefs();
-  if (S.draft) { $('d-save').onclick = async () => { const d = S.draft; try { await saveDays(d, `${Object.keys(d).length}일치를 저장했어요`); dropDraft(); askNew(d); S.month = Object.keys(d).sort()[0].slice(0, 7); } catch (e) { toast(why(e)); } renderInput(true); }; $('d-drop').onclick = () => { dropDraft(); renderInput(true); }; }
+  if (S.draft) { $('d-save').onclick = async () => { const d = S.draft, gap = Object.keys(d).sort().find(k => d[k].some(x => x.t === 'fly' && !x.no)); if (gap) { const [, m, n] = gap.split('-').map(Number); toast(`${m}월 ${n}일 편명을 먼저 골라 주세요`); return el.querySelector(`[data-dr="${gap}"]`).focus(); } try { await saveDays(d, `${Object.keys(d).length}일치를 저장했어요`); dropDraft(); askNew(d); S.month = Object.keys(d).sort()[0].slice(0, 7); } catch (e) { toast(why(e)); } renderInput(true); }; $('d-drop').onclick = () => { dropDraft(); renderInput(true); }; }
   el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { S.month = b.dataset.m; renderInput(true); });
-  el.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => editDay(b.dataset.ed, S.raw[b.dataset.ed], it => saveDays({[b.dataset.ed]: it}).then(() => askNew({[b.dataset.ed]: it}))));
+  el.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => editDay(b.dataset.ed, S.raw[b.dataset.ed], (it, k, n) => saveDays({[b.dataset.ed]: it}, n).then(() => askNew({[b.dataset.ed]: it}))));
   el.querySelectorAll('[data-dr]').forEach(b => b.onclick = () => editDay(b.dataset.dr, S.draft[b.dataset.dr], Object.assign(it => { S.draft[b.dataset.dr] = it; if (S.doubt) delete S.doubt[b.dataset.dr]; renderInput(true); }, {draft: 1})));
 }
 function draftBox() {
@@ -514,7 +513,7 @@ function clean(raw) {
   for (const d of (raw && raw.days) || []) {
     if (!/^20\d\d-\d\d-\d\d$/.test(d.date || '')) continue;
     const its = (d.items || []).map(x => {
-      if (x.type === 'flight') { const no = 'CX' + String(x.no || '').replace(/\D/g, '').replace(/^0+/, ''), from = String(x.from || '').toUpperCase(), to = String(x.to || '').toUpperCase(); return no.length > 2 && /^[A-Z]{3}$/.test(from) && /^[A-Z]{3}$/.test(to) ? {t: 'fly', date: d.date, no, from, to, ac: String(x.ac || '').slice(0, 5), ds: T(x.dutyStart), dep: T(x.dep), depOff: O(x.depPlus), arr: T(x.arr), arrOff: O(x.arrPlus), de: T(x.dutyEnd), deOff: O(x.dutyEndPlus), est: [], sd: String(x.sd || '').slice(0, 5)} : null; }
+      if (x.type === 'flight') { const no = 'CX' + String(x.no || '').replace(/\D/g, '').replace(/^0+/, ''), from = String(x.from || '').toUpperCase(), to = String(x.to || '').toUpperCase(); return /^[A-Z]{3}$/.test(from) && /^[A-Z]{3}$/.test(to) && (no.length > 2 || x.dutyStart || x.dep || x.dutyEnd || x.arr) ? {t: 'fly', date: d.date, no: no.length > 2 ? no : '', from, to, ac: String(x.ac || '').slice(0, 5), ds: T(x.dutyStart), dep: T(x.dep), depOff: O(x.depPlus), arr: T(x.arr), arrOff: O(x.arrPlus), de: T(x.dutyEnd), deOff: O(x.dutyEndPlus), est: [], sd: String(x.sd || '').slice(0, 5)} : null; }
       const code = String(x.code || '').toUpperCase().slice(0, 6), w = S.codes[code]; return w ? {t: w.t, code} : code === 'G' ? {t: 'off', code} : /^(LP|AL|LV|L)$/.test(code) ? {t: 'leave', code} : code ? {t: 'etc', code} : null;
     }).filter(Boolean);
     const old = S.raw[d.date] || [], keep = its.length === old.length && its.every((x, i) => { const o = old[i]; return x.t === o.t && (x.t !== 'fly' ? (x.code || '') === (o.code || '') : ['no', 'from', 'to'].every(k => x[k] === o[k]) && ['ds', 'dep', 'arr', 'de'].every(k => !x[k] || x[k] === o[k] && (k === 'ds' || x[k + 'Off'] === +(o[k + 'Off'] || 0)))); });
@@ -535,7 +534,8 @@ async function readHere(files) {
     const d = clean(r); if (!Object.keys(d).length) throw {code: 'none'};
     // 사진 끝에서 하루가 잘렸으면, 저장된 날에 같은 비행이 다 있을 때 저장된 쪽을 그대로 둔다
     for (const x of r.days) { const old = S.raw[x.date] || [], its = d[x.date] || []; if ((x.open || x.part) && old.length > its.length && its.every(i => old.some(o => o.t === i.t && o.no === i.no && (!i.ds || i.ds === o.ds) && (!i.de || i.de === o.de)))) { d[x.date] = old; x.why = []; } else if (!x.miss && old.length && sameDay(old, its)) x.why = []; }
-    if (!can()) return; S.draft = d; S.doubt = Object.fromEntries(r.days.filter(x => x.why.length).map(x => [x.date, x.why])); S.guess = r.guess; S.small = r.small;
+    const doubt = Object.fromEntries(r.days.filter(x => x.why.length && d[x.date]).map(x => [x.date, x.why])); await findDraft(d, doubt, say);
+    if (!can()) return; S.draft = d; S.doubt = doubt; S.guess = r.guess; S.small = r.small;
     S.shotNote = r.miss ? `다 읽었어요. ${r.miss}장에서는 근무표를 찾지 못했어요.` : '다 읽었어요. 아래에서 확인해 주세요.';
   } catch (e) { S.shotNote = {load: '읽는 도구를 받지 못했어요. 인터넷 연결을 확인하고 다시 골라 주세요.', image: '이 파일은 열 수 없어요. 캡처한 사진을 올려 주세요.', none: '사진에서 근무표를 찾지 못했어요. 표가 잘 보이게 캡처해서 다시 올려 주세요.'}[e && e.code] || '사진을 읽지 못했어요. 다시 한번 골라 주세요.'; }
   finally { S.busy = false; if (typeof READ !== 'undefined') READ.stop(); }
@@ -552,29 +552,89 @@ async function readShots(files) {
 Rules: "L" after a time means local time and is not part of the time. "+1" means the next day: set the matching Plus field to 1, else 0. The date is the roster row's date. A row without a date belongs to the date above it. Blank days are listed with an empty items array. In the phone app the two times are duty start and duty end, never departure and arrival, so leave dep and arr empty there. Leave unknown fields as "". Images may overlap: list each date once. Never invent a value.
 Reply with only this JSON: {"days":[{"date":"2025-03-04","items":[{"type":"flight","no":"CX123","from":"HKG","to":"AAA","ac":"33A","sd":"","dutyStart":"08:00","dep":"","depPlus":0,"arr":"","arrPlus":0,"dutyEnd":"14:30","dutyEndPlus":0}]},{"date":"2025-03-05","items":[]},{"date":"2025-03-06","items":[{"type":"code","code":"G"}]}]}`, {images: files, cache: false});
     const d = clean(raw); if (!Object.keys(d).length) throw {code: 'invalid_json'};
-    S.draft = d; S.doubt = S.guess = null; S.shotNote = '다 읽었어요. 아래에서 확인해 주세요.';
+    const doubt = {}; await findDraft(d, doubt, say); S.draft = d; S.doubt = doubt; S.guess = null; S.shotNote = '다 읽었어요. 아래에서 확인해 주세요.';
   } catch (e) { S.shotNote = {rate_limited: 'Claude 사용 한도에 걸렸어요. 나중에 다시 올려 주세요.', not_granted: 'Claude 사용을 허용해야 캡처를 읽을 수 있어요.', image_rejected: '이 파일은 읽을 수 없어요. PNG나 JPG 캡처를 올려 주세요.'}[e && e.code] || '스케줄을 읽지 못했어요. 표가 잘 보이는 캡처로 다시 올려 주세요.'; }
   renderInput(true);
 }
+// ── 편명 찾기 ──
+// 홍콩공항 운항표에서 출발지, 도착지, 시각이 맞는 캐세이퍼시픽 비행을 찾는다
+const hkSide = x => (x.from === BASE ? 'dep' : x.to === BASE ? 'arr' : '');
+async function findNo(x, day) {
+  const c = {...x, date: day, est: [...(x.est || [])]}, k = hkSide(x); fillTimes([c], city, block);
+  const q = {day, from: x.from, to: x.to}; if (k && c[k] && c[k + 'Off'] >= 0) { q[k] = c[k]; q[k + 'Off'] = +c[k + 'Off'] || 0; q.rough = c.est.includes(k); }
+  const r = await gate(() => (WEB ? call({op: 'find', q, tok: S.tok}) : owner({op: 'find', q}))); return {...r, timed: !!q[k], rough: !!q.rough, key: findKey(x, day)};
+}
+const findKey = (x, day) => [day, x.from, x.to, ...['ds', 'dep', 'arr', 'de'].map(k => x[k] || '')].join();
+// 고른 비행의 편명을 넣고, 홍콩 쪽 시각을 몰랐으면 운항표 시각으로 채운다
+function useNo(x, r, no) {
+  const f = r.list.find(v => v.no === no), k = hkSide(x); x.no = no; if (!f || !k || (r.timed && !r.rough)) return x;
+  x[k] = f.time; x[k + 'Off'] = r.timed ? Math.max(0, r.plus) : 0; x.est = (x.est || []).filter(e => e !== k);
+  // 도착만 아는 긴 비행은 전날 떠난 셈이 되므로, 고른 날에 떠나도록 도착을 뒤로 민다
+  if (k === 'arr' && !x.dep && !x.ds) { const c = {...x, date: r.key.slice(0, 10), est: []}; fillTimes([c], city, block); if (c.depOff < 0) x.arrOff -= c.depOff; }
+  return x;
+}
+const findErr = e => ({not_granted: 1, approval_required: 1, consent_required: 1}[e && e.code] ? '편명을 찾으려면 Supabase 연결을 허용해 주세요.' : '운항표를 불러오지 못했어요. 잠시 뒤 다시 누르거나 편명을 직접 넣어 주세요.');
+const via = (r, x) => (r.length < 2 ? '' : x.from === BASE ? r[0] !== x.to ? `${city(r[0]).name} 거쳐 가요` : `${city(r[r.length - 1]).name}까지 가요` : x.to !== BASE ? '' : r[r.length - 1] !== x.from ? `${city(r[r.length - 1]).name} 거쳐 와요` : `${city(r[0]).name}에서 와요`);
+function findBox(x, i) {
+  const r = x.found; if (!r) return ''; if (r.say) return `<p class="soft fnote" role="status">${esc(r.say)}</p>`;
+  if (!r.list.length) return `<p class="late fnote" role="status">${r.far ? '석 달이 지난 날은 운항표가 없어요. 편명을 직접 넣어 주세요.' : '맞는 캐세이퍼시픽 비행이 없어요. 날짜와 공항을 확인하거나 편명을 직접 넣어 주세요.'}</p>`;
+  const all = r.all || !r.timed, near = all ? r.list : r.list.filter((v, n) => !n || v.off <= 180).slice(0, 4);
+  return `<div class="finds" role="group" aria-label="찾은 비행"><p role="status">${x.no && r.list.some(v => v.no === x.no) ? `<b>${esc(x.no)}편을 ${x.no === r.pick ? '찾았어요' : '골랐어요'}.</b>${near.length > 1 ? ' 아니면 다른 비행을 고르세요.' : ''}` : r.timed && r.list[0].off > 60 ? '시각이 딱 맞는 비행은 없어요. 가까운 비행이에요.' : '<b>맞는 비행을 골라 주세요.</b>'}</p>${near.map(v => { const w = [v.real && v.real !== v.time && `실제 ${v.real}`, via(v.route, x)].filter(Boolean).join(', '); return `<button type="button" data-fi="${i}" data-no="${esc(v.no)}" aria-pressed="${v.no === x.no}"><b>${esc(v.no)}</b><span>홍콩 ${v.arr ? '도착' : '출발'} ${esc(v.time)}${w ? `<small>${esc(w)}</small>` : ''}</span></button>`; }).join('')}${near.length < r.list.length ? `<button type="button" class="text" data-fa="${i}">그날 비행 모두 보기</button>` : ''}${r.guess ? '<p class="soft">아직 운항표가 나오지 않은 날이라 같은 요일의 운항표에서 찾았어요. 나중에 시각이 바뀔 수 있어요.</p>' : ''}</div>`;
+}
+// 사진에서 편명이 안 읽혔거나 흐린 비행을 운항표와 맞춰 본다
+async function findDraft(d, doubt, say) {
+  const jobs = Object.keys(d).sort().flatMap(k => d[k].filter(x => x.t === 'fly' && (!x.no || (doubt[k] || []).includes('편명'))).map(x => [k, x])); if (!jobs.length) return; say('편명을 운항표에서 찾고 있어요.');
+  const ok = {};
+  for (const [k, x] of jobs.slice(0, 20)) {
+    let r; try { r = await findNo(x, k); } catch { r = {list: []}; } const l = r.list || [], same = l.find(v => v.no === x.no); ok[k] = ok[k] || [];
+    if (same && r.timed && same.off <= (r.rough ? 75 : 25)) ok[k].push('');
+    else if (r.pick) { useNo(x, r, r.pick); ok[k].push(`편명은 운항표에서 찾은 ${r.pick}편으로 넣었어요`); }
+    else ok[k].push(x.no ? '편명' : '편명을 못 읽었어요. 고치기를 눌러 골라 주세요');
+  }
+  for (const k in ok) { const w = [...(doubt[k] || []).filter(t => t !== '편명'), ...new Set(ok[k].filter(Boolean))]; if (w.length) doubt[k] = w; else delete doubt[k]; }
+  for (const [k, x] of jobs) { x.date = k; fillTimes([x], city, block); delete x.date; }
+}
 function editDay(date, items, done) {
-  const d = $('dlg'); let its = JSON.parse(JSON.stringify(items || [])), kind = !its.length ? (date ? 'none' : 'fly') : its[0].t;
+  const d = $('dlg'), fixed = !!date; let its = JSON.parse(JSON.stringify(items || [])), kind = !its.length ? (date ? 'none' : 'fly') : its[0].t;
   const blank = () => { const p = its.filter(x => x.t === 'fly').pop(); return {t: 'fly', no: '', from: p ? p.to : 'HKG', to: p ? 'HKG' : '', ac: '', ds: '', dep: '', depOff: 0, arr: '', arrOff: 0, de: '', deOff: 0, est: [], sd: ''}; };
   if (kind === 'fly' && !its.length) its = [blank()];
-  const grab = () => { its = its.map((x, i) => { const g = n => { const e = d.querySelector(`[name="${n}${i}"]`); return e ? (e.type === 'checkbox' ? (e.checked ? +x[n] || 1 : 0) : e.value.trim()) : x[n]; }; return x.t !== 'fly' ? x : {...x, no: 'CX' + String(g('no')).replace(/\D/g, ''), from: g('from').toUpperCase(), to: g('to').toUpperCase(), ds: g('ds'), dep: g('dep'), depOff: g('depOff'), arr: g('arr'), arrOff: g('arrOff'), de: g('de'), deOff: g('deOff'), sd: String(g('sd') || '').toUpperCase(), est: (x.est || []).filter(k => x[k] === g(k))}; }); if ($('e-date')) date = $('e-date').value; };
+  const grab = () => { its = its.map((x, i) => { const g = n => { const e = d.querySelector(`[name="${n}${i}"]`); return e ? (e.type === 'checkbox' ? (e.checked ? +x[n] || 1 : 0) : e.value.trim()) : x[n]; }; return x.t !== 'fly' ? x : {...x, no: String(g('no')).replace(/\D/g, '') ? 'CX' + String(g('no')).replace(/\D/g, '') : '', from: g('from').toUpperCase(), to: g('to').toUpperCase(), ds: g('ds'), dep: g('dep'), depOff: g('depOff'), arr: g('arr'), arrOff: g('arrOff'), de: g('de'), deOff: g('deOff'), sd: String(g('sd') || '').toUpperCase(), est: (x.est || []).filter(k => x[k] === g(k))}; }); if ($('e-date')) date = $('e-date').value; its.forEach(x => { if (x.found && x.found.key && x.found.key !== findKey(x, date)) delete x.found; }); };
+  // 편명 하나를 찾는다. 딱 하나로 좁혀지면 바로 넣는다
+  const seek = async i => { const x = its[i]; try { const r = await findNo(x, date); if (its[i] !== x) return; x.found = r; if (r.pick) { useNo(x, r, r.pick); r.key = findKey(x, date); } } catch (e) { if (!can()) throw e; x.found = {say: findErr(e)}; } };
+  const lost = () => { d.close(); location.hash = '#input'; renderInput(true); };
   const paintD = msg => {
-    d.innerHTML = `<form method="dialog"><h2 style="font-size:28px">${date ? '하루 고치기' : '하루 추가'}</h2><div class="g2"><label>날짜<input type="date" id="e-date" value="${esc(date)}" ${items && items.length || date ? 'disabled' : ''}></label><label>종류<select id="e-kind">${[['fly', '비행'], ['off', '휴무'], ['leave', '휴가'], ['none', '비워 두기'], ['etc', '다른 근무'], ...(done.draft ? [] : [['plan', '놀러 가기, 한국 가기']])].map(([v, n]) => `<option value="${v}" ${v === kind ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
+    d.innerHTML = `<form method="dialog"><h2 style="font-size:28px">${fixed ? '하루 고치기' : '하루 추가'}</h2><div class="g2"><label>날짜<input type="date" id="e-date" value="${esc(date)}" ${fixed ? 'disabled' : ''}></label><label>종류<select id="e-kind">${[['fly', '비행'], ['off', '휴무'], ['leave', '휴가'], ['none', '비워 두기'], ['etc', '다른 근무'], ...(done.draft ? [] : [['plan', '놀러 가기, 한국 가기']])].map(([v, n]) => `<option value="${v}" ${v === kind ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
     ${kind === 'etc' ? `<label>근무 코드<input id="e-code" maxlength="6" value="${esc((its[0] || {}).code || '')}"></label>` : ''}
-    ${kind === 'fly' ? its.map((x, i) => { const f = (n, l, t, m) => `<label>${l}<input name="${n}${i}" type="${t || 'text'}" value="${esc(x[n])}" ${m ? `maxlength="${m}"` : ''} autocapitalize="characters"></label>`, c = (n, l) => `<label class="chk"><input type="checkbox" name="${n}${i}" ${x[n] ? 'checked' : ''}>${l}</label>`; return `<fieldset><legend>비행 ${i + 1}</legend><div class="g3">${f('no', '편명', '', 6)}${f('from', '출발 공항', '', 3)}${f('to', '도착 공항', '', 3)}</div><div class="g2">${f('ds', '출근', 'time')}${f('de', '퇴근', 'time')}${f('dep', '이륙', 'time')}${f('arr', '도착', 'time')}</div><div style="display:flex;flex-wrap:wrap;gap:0 16px">${c('depOff', '이륙이 다음 날')}${c('arrOff', '도착이 다음 날')}${c('deOff', '퇴근이 다음 날')}</div>${x.sd ? f('sd', 'SD 칸 약자', '', 5) : ''}${its.length > 1 ? `<button type="button" class="text" data-x="${i}" style="justify-self:start">이 비행 빼기</button>` : ''}</fieldset>`; }).join('') + '<p class="soft" style="font-size:14px">시각은 모두 현지 시각이에요. 이륙과 도착을 비우면 출퇴근 시각으로 계산해요.</p><button type="button" class="text" id="e-more" style="justify-self:start">같은 날 비행 추가</button>' : ''}
+    ${kind === 'fly' ? its.map((x, i) => { const f = (n, l, t, m) => `<label>${l}<input name="${n}${i}" type="${t || 'text'}" value="${esc(x[n])}" ${m ? `maxlength="${m}"` : ''} autocapitalize="characters"></label>`, c = (n, l) => `<label class="chk"><input type="checkbox" name="${n}${i}" ${x[n] ? 'checked' : ''}>${l}</label>`; return `<fieldset><legend>비행 ${i + 1}</legend><div class="g3">${f('no', '편명', '', 6)}${f('from', '출발 공항', '', 3)}${f('to', '도착 공항', '', 3)}</div><div class="fgo"><span class="soft">편명을 몰라도 돼요.</span><button type="button" class="text" data-fn="${i}">편명 찾기</button></div>${findBox(x, i)}<div class="g2">${f('ds', '출근', 'time')}${f('de', '퇴근', 'time')}${f('dep', '이륙', 'time')}${f('arr', '도착', 'time')}</div><div style="display:flex;flex-wrap:wrap;gap:0 16px">${c('depOff', '이륙이 다음 날')}${c('arrOff', '도착이 다음 날')}${c('deOff', '퇴근이 다음 날')}</div>${x.sd ? f('sd', 'SD 칸 약자', '', 5) : ''}${its.length > 1 ? `<button type="button" class="text" data-x="${i}" style="justify-self:start">이 비행 빼기</button>` : ''}</fieldset>`; }).join('') + '<p class="soft" style="font-size:14px">시각은 모두 현지 시각이에요. 이륙과 도착을 비우면 출퇴근 시각으로 계산해요.</p><button type="button" class="text" id="e-more" style="justify-self:start">같은 날 비행 추가</button>' : ''}
     <p class="late" role="alert">${esc(msg || '')}</p><div style="display:flex;gap:8px"><button type="button" class="btn" id="e-ok">저장</button><button type="button" class="btn line" id="e-no">닫기</button></div></form>`;
     $('e-kind').onchange = e => { grab(); kind = e.target.value; if (kind === 'plan') return editPlan(null, {a: date}); its = kind === 'fly' ? (its[0] && its[0].t === 'fly' ? its : [blank()]) : its; paintD(); };
     if ($('e-more')) $('e-more').onclick = () => { grab(); its.push(blank()); paintD(); };
     d.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { grab(); its.splice(+b.dataset.x, 1); paintD(); });
+    d.querySelectorAll('[data-fn]').forEach(b => b.onclick = async () => {
+      const i = +b.dataset.fn; grab(); const x = its[i]; if (!date) return paintD('날짜를 먼저 골라 주세요.'); if (!/^[A-Z]{3}$/.test(x.from) || !/^[A-Z]{3}$/.test(x.to) || x.from === x.to) return paintD('출발 공항과 도착 공항을 HKG처럼 세 글자로 넣어 주세요.');
+      x.found = {say: '홍콩공항 운항표에서 찾고 있어요.'}; x.no = ''; paintD(); d.querySelectorAll('input,select,button').forEach(e => { if (e.id !== 'e-no') e.disabled = true; });
+      try { await seek(i); } catch { return lost(); } if (d.open) { paintD(); const g = d.querySelector(`[data-fi="${i}"]`) || d.querySelector(`[data-fn="${i}"]`); if (g) g.focus({preventScroll: true}); }
+    });
+    d.querySelectorAll('[data-fi]').forEach(b => b.onclick = () => { grab(); const x = its[+b.dataset.fi], r = x.found; if (!r) return paintD(); useNo(x, r, b.dataset.no); r.key = findKey(x, date); paintD(); });
+    d.querySelectorAll('[data-fa]').forEach(b => b.onclick = () => { grab(); const r = its[+b.dataset.fa].found; if (r) r.all = true; paintD(); });
     $('e-no').onclick = () => d.close();
     $('e-ok').onclick = async () => {
       const code = $('e-code') && $('e-code').value.trim().toUpperCase(); grab(); if (!date) return paintD('날짜를 골라 주세요.');
       let r = kind === 'none' ? [] : kind === 'off' || kind === 'leave' ? [{t: kind, code: items && items[0] && items[0].t === kind ? items[0].code || '' : ''}] : kind === 'etc' ? [{t: 'etc', code: code || '기타'}] : its;
-      if (kind === 'fly') { r = r.filter(x => x.t === 'fly'); if (r.some(x => !/^CX\d{1,4}$/.test(x.no) || !/^[A-Z]{3}$/.test(x.from) || !/^[A-Z]{3}$/.test(x.to))) return paintD('편명은 숫자로, 공항은 HKG처럼 세 글자로 넣어 주세요.'); r.forEach(x => x.date = date); fillTimes(r, city, block); r.forEach(x => delete x.date); if (r.some(x => !x.dep || !x.arr)) return paintD('출근이나 이륙 시각 중 하나는 있어야 해요.'); }
-      $('e-ok').disabled = true; try { await done(r, date); d.close(); } catch (e) { if (!can()) { d.close(); location.hash = '#input'; renderInput(true); } else paintD(why(e)); }
+      let note;
+      if (kind === 'fly') {
+        its = r = r.filter(x => x.t === 'fly'); if (r.some(x => !/^[A-Z]{3}$/.test(x.from) || !/^[A-Z]{3}$/.test(x.to) || x.from === x.to)) return paintD('공항은 HKG처럼 세 글자로 넣어 주세요.');
+        // 편명을 비워 두면 저장하기 전에 찾아서 넣는다
+        const no = r.map((x, i) => (x.no ? -1 : i)).filter(i => i >= 0);
+        if (no.length) {
+          $('e-ok').disabled = true; $('e-ok').textContent = '편명 찾는 중'; for (const i of no) { try { await seek(i); } catch { return lost(); } if (!d.open) return; }
+          if (r.some(x => !x.no)) return paintD(r.some(x => !x.no && x.found && (x.found.list || []).length) ? '편명을 고르고 다시 저장해 주세요.' : '편명을 찾지 못했어요.');
+          note = `${no.map(i => r[i].no).join(', ')}편을 찾아서 저장했어요`;
+        }
+        if (r.some(x => !/^CX\d{1,4}$/.test(x.no))) return paintD('편명은 숫자로 넣어 주세요.');
+        r = r.map(({found, ...x}) => x); r.forEach(x => x.date = date); fillTimes(r, city, block); r.forEach(x => delete x.date); if (r.some(x => !x.dep || !x.arr)) return paintD('출근이나 이륙 시각 중 하나는 있어야 해요.');
+      }
+      $('e-ok').disabled = true; try { await done(r, date, note); d.close(); } catch (e) { if (!can()) { d.close(); location.hash = '#input'; renderInput(true); } else paintD(why(e)); }
     };
   };
   paintD(); d.showModal();
@@ -666,8 +726,8 @@ function openGuide() {
     ['<div class="gcal">' + ['turn', '', 'layover', 'layover', '', 'leave', 'leave', 'leave'].map(c => `<i class="${c}"></i>`).join('') + '</div>', '한 달 일정', `${tab('일정')}에서 달력으로 봐요. 초록은 레이오버, 모래색은 턴이에요. 날짜를 누르면 그 비행을 찾아 줘요.`],
     ['<div class="gcity"><b>도시</b></div>', '어떤 도시인지', `${tab('도시')}에서 지금 몇 시인지, 뭐가 맛있고 유명한지 볼 수 있어요.`],
     [`<div class="gwear">${hang('coat')}${hang('sweater')}</div>`, '뭐 입을지', '일정 아래에 지금 있는 도시 날씨에 맞는 옷이 걸려 있어요. 막대는 입는 시간이에요. "추워요"나 "더워요"를 누르면 다음부터 거기에 맞춰 골라요. 자고 오는 비행이 있으면 챙길 옷도 나와요.'],
-    WEB ? ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z"/></svg></div>', '스케줄 고치기', `${tab('수정')}에서 비밀번호를 넣고 근무표 캡처를 올리면 저절로 채워져요. 하루씩 고칠 수도 있고, 쉬는 날에 놀러 가거나 한국에 가는 일정도 여기서 넣어요. 비밀번호를 몰라도 보는 건 모두 할 수 있어요.`] :
-      ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7"/></svg></div>', '스케줄 넣기', `${tab('입력')}에 스케줄 캡처를 올리면 Claude가 읽어요. 저장하면 공유 링크에도 나와요. 놀러 가거나 한국에 가는 날도 여기서 넣어요.`]];
+    WEB ? ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z"/></svg></div>', '스케줄 고치기', `${tab('수정')}에서 비밀번호를 넣고 근무표 캡처를 올리면 저절로 채워져요. 편명을 몰라도 출발지와 도착지, 시각을 넣으면 찾아 줘요. 하루씩 고칠 수도 있고, 쉬는 날에 놀러 가거나 한국에 가는 일정도 여기서 넣어요. 비밀번호를 몰라도 보는 건 모두 할 수 있어요.`] :
+      ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7"/></svg></div>', '스케줄 넣기', `${tab('입력')}에 스케줄 캡처를 올리면 Claude가 읽어요. 편명을 몰라도 출발지와 도착지, 시각을 넣으면 찾아 줘요. 저장하면 공유 링크에도 나와요. 놀러 가거나 한국에 가는 날도 여기서 넣어요.`]];
   if (S.txt && S.txt.help) rows.push(['<div class="glock"><svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M4 20L20 4"/></svg></div>', esc(S.txt.help[0]), esc(S.txt.help[1])]);
   if (WEB) rows.push(['<div class="ghome"><img src="icon.png" alt=""></div>', '앱처럼 쓰기', '아이폰은 Safari의 공유 메뉴에서, 안드로이드는 Chrome 메뉴에서 "홈 화면에 추가"를 누르면 아이콘이 생겨요. 카카오톡에서 열었다면 먼저 Safari나 Chrome으로 열어 주세요.']);
   g.innerHTML = `<div class="ghead"><h2 id="g-title" tabindex="-1" autofocus>사용법</h2><button class="gx" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><ul>${rows.map(([v, t, d]) => `<li><div class="gv" aria-hidden="true">${v}</div><div><h3>${t}</h3><p>${d}</p></div></li>`).join('')}</ul><p class="gend"><button class="btn">알겠어요</button></p>`;

@@ -1,6 +1,7 @@
 // 근무표 캡처를 읽는다. 사진은 이 기기 안에서만 처리하고 어디로도 보내지 않는다.
 // 회사 앱 달력 화면과 PDF 표 두 가지를 안다. 글자 읽기는 Tesseract(Apache-2.0)를 쓴다.
 const READ = (() => {
+  let known = new Set(); // 아는 공항
   const MON = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' '), WKD = 'SUN MON TUE WED THU FRI SAT'.split(' ');
   const P2 = n => String(n).padStart(2, '0'), key = t => new Date(t).toISOString().slice(0, 10), DAYMS = 864e5;
   let made = null, eng = null, wl = null;
@@ -72,6 +73,8 @@ const READ = (() => {
   const plane = s => { const c = s.replace(/[^A-Z0-9]/g, '').replace(/^1(\d\d[A-Z])$/, '$1').replace(/^(\d\d)T([A-Z])$/, '$1$2'); if (c.length !== 3) return c; const D = {O: 0, Q: 0, I: 1, L: 1, Z: 2, S: 5, G: 6, T: 7, B: 8}, L = {0: 'Q', O: 'Q', 1: 'I', 2: 'Z', 5: 'S', 6: 'G', 8: 'B'}; return [...c].map((x, i) => i < 2 ? (x in D ? D[x] : x) : (x in L ? L[x] : x)).join(''); };
   // 화면 전체를 읽은 것과 칸만 읽은 것이 다르면 표시한다
   const again = async (im, box, list, got) => (await cell(im, box, list, '7', 56)).replace(/[^A-Z0-9]/g, '') === got || (await cell(im, box, list, '8', 30)).replace(/[^A-Z0-9]/g, '') === got;
+  // 지난 비행은 실제 시각(07:46처럼)이 적힌다. 5분 단위가 아니면 두 번 더 읽어서 모두 같을 때만 믿는다
+  const twice = async (im, box, list, ok) => ok((await cell(im, box, list, '7', 56)).replace(/[^A-Z0-9]/g, '')) && ok((await cell(im, box, list, '8', 30)).replace(/[^A-Z0-9]/g, ''));
   const twin = (words, x0, x1, y0, y1, re, got) => { const m = (y0 + y1) / 2, t = words.filter(w => w.t < m && w.b > m && Math.min(w.r, x1) - Math.max(w.x, x0) > (x1 - x0) * .5).map(w => w.text.replace(/[^A-Za-z0-9+]/g, '')).join('').match(re); return !t || t[1] === got; };
   const good = t => /^\d\d[A-Z]$/.test(t) ? t : ''; // 기종은 못 읽었으면 비워 둔다
   const monthOf = s => MON.indexOf(String(s).slice(0, 3).toUpperCase());
@@ -112,22 +115,27 @@ const READ = (() => {
     const real = days.filter(d => !d.total);
     // 근무 칸
     const rows = lines(im, [X.duty - 6 * u, top, X.sec - 14 * u, bottom], 1).filter(l => l[1] - l[0] > 14 * u && l[1] - l[0] < 40 * u && l[0] > top + 1 && l[1] < bottom - 1).map(([a, b]) => ({a, b, y: (a + b) / 2})).filter(r => !days.some(d => d.total && Math.abs(d.y - r.y) < 30 * u) && !words.some(w => /^total$/i.test(w.text) && Math.abs(w.y - r.y) < 12 * u && w.x > X.duty - 20 * u));
+    // 근무 칸 글자가 흐려서 줄을 놓쳤으면 구간 칸에서 줄을 찾는다
+    for (const [a, b] of lines(im, [X.sec - 6 * u, top, X.ac - 14 * u, bottom], 1)) if (b - a > 14 * u && b - a < 40 * u && a > top + 1 && b < bottom - 1 && !rows.some(q => q.a < b && q.b > a)) rows.push({a, b, y: (a + b) / 2}); rows.sort((p, q) => p.y - q.y);
     if (!real.length && !rows.length) return null;
     real.forEach(d => { const h = heads.filter(q => q.y < d.y).pop(); if (h) { d.m = h.m; d.yr = h.yr; } });
     const at = solve(real.map(d => ({d: d.d, w: d.w, m: d.m ?? -1, y: d.yr})), near); if (!at || at.fit < .6 || real.filter(d => d.w).length < (sec ? 1 : 3)) return null;
     const out = real.map((d, i) => ({date: key(at.t0 + i * DAYMS), items: [], y: d.y})), before = {date: key(at.t0 - DAYMS), items: [], y: -1, part: 1};
     for (const r of rows) {
-      const box = (x0, x1) => [x0, r.a - 3 * u, x1, r.b + 5 * u], raw = (await cell(im, box(X.duty - 6 * u, X.sec - 10 * u), AZ + N)).replace(/ /g, ''), day = out.filter(d => d.y < r.y + 58 * u).pop() || before; if (/^TOTA/.test(raw)) continue; if (!raw) { day.miss = 1; continue; }
+      const box = (x0, x1) => [x0, r.a - 3 * u, x1, r.b + 5 * u], raw = (await cell(im, box(X.duty - 6 * u, X.sec - 10 * u), AZ + N)).replace(/ /g, ''), day = out.filter(d => d.y < r.y + 58 * u).pop() || before; if (/^TOTA/.test(raw)) continue;
       const w = X.ac - X.sec, bad = [];
-      if (/^[CGO]X[0-9A-Z]{2,4}$/.test(raw)) {
-        const g = glyphs(im, box(X.duty - 6 * u, X.sec - 10 * u)), no = g.length >= 4 ? (await cell(im, [g[2].x - 1, r.a - 3 * u, X.sec - 10 * u, r.b + 5 * u], N)).replace(/\D/g, '') : raw.slice(2).replace(/\D/g, '');
+      // 편명이 안 읽혀도 공항 두 곳이 또렷하면 비행이다
+      const cx = /^[CGO]X[0-9A-Z]{2,4}$/.test(raw), two = cx || !glyphs(im, box(X.sec - 6 * u, X.sec + w * .41)).length ? [] : [await cell(im, box(X.sec - 6 * u, X.sec + w * .41), AZ), await cell(im, box(X.sec + w * .56, X.ac - 6 * u), AZ)].map(v => v.replace(/ /g, ''));
+      const fly = cx || two.length && two[0] !== two[1] && two.every(v => known.has(v)); if (!fly && (!raw || two.length)) { day.miss = 1; continue; }
+      if (fly) {
+        const g = glyphs(im, box(X.duty - 6 * u, X.sec - 10 * u)), no = !cx ? '' : g.length >= 4 ? (await cell(im, [g[2].x - 1, r.a - 3 * u, X.sec - 10 * u, r.b + 5 * u], N)).replace(/\D/g, '') : raw.slice(2).replace(/\D/g, '');
         const G = glyphs(im, box(X.sec - 8 * u, X.st - 10 * u)), cap = r.b - r.a, tk = []; for (const q of G) { const z = tk[tk.length - 1]; if (z && q.x - z.r < cap * .42) z.r = q.r; else tk.push({x: q.x, r: q.r}); }
         const three = tk.length === 3, part = (i, x0, x1) => three ? box(tk[i].x - 1, tk[i].r + 1) : box(x0, x1);
         const from = (await cell(im, part(0, X.sec - 6 * u, X.sec + w * .41), AZ)).replace(/ /g, ''), to = (await cell(im, part(1, X.sec + w * .56, X.ac - 6 * u), AZ)).replace(/ /g, ''), type = plane((await cell(im, part(2, X.ac - 6 * u, X.st - 10 * u), AZ + N)).replace(/ /g, ''));
         const t = await clock(im, box(X.st - 6 * u, W - 26 * u), words, X, bad);
-        if (!/^\d{3,4}$/.test(no) || no !== raw.slice(2) && !twin(words, X.duty, X.sec - 20 * u, r.a, r.b, /X(\d{3,4})$/, no) && !await again(im, [g[2].x - 1, r.a - 3 * u, X.sec - 10 * u, r.b + 5 * u], N, no)) bad.push('편명');
+        if (!/^\d{3,4}$/.test(no)) bad.push('편명'); else if (no !== raw.slice(2) && !twin(words, X.duty, X.sec - 20 * u, r.a, r.b, /X(\d{3,4})$/, no) && !await again(im, [g[2].x - 1, r.a - 3 * u, X.sec - 10 * u, r.b + 5 * u], N, no)) bad.push('편명');
         if (!twin(words, X.sec, X.sec + w * .32, r.a, r.b, /^([A-Z]{3})$/, from) && !await again(im, part(0, X.sec - 6 * u, X.sec + w * .41), AZ, from) || !twin(words, X.sec + w * .61, X.sec + w * .93, r.a, r.b, /^([A-Z]{3})$/, to) && !await again(im, part(1, X.sec + w * .56, X.ac - 6 * u), AZ, to)) bad.push('공항');
-        day.items.push({type: 'flight', no: 'CX' + no, from, to, ac: good(type), sd: t.sd, dutyStart: t.a, dutyEnd: t.b, dutyEndPlus: t.plus, dep: '', depPlus: 0, arr: '', arrPlus: 0, bad});
+        day.items.push({type: 'flight', no: /^\d{3,4}$/.test(no) ? 'CX' + no : '', from, to, ac: good(type), sd: t.sd, dutyStart: t.a, dutyEnd: t.b, dutyEndPlus: t.plus, dep: '', depPlus: 0, arr: '', arrPlus: 0, bad});
       } else if (day.items.length) day.miss = 1; else day.items.push({type: 'code', code: raw.slice(0, 6), bad: /^[A-Z][A-Z0-9]{0,5}$/.test(raw) ? bad : ['근무 약자']});
     }
     if (out.length && !out[0].items.length && out[0].y - 40 * u < top) out.shift(); if (out.length) { const z = out[out.length - 1]; z.last = 1; if (!z.items.length && z.y + 22 * u > bottom) out.pop(); }
@@ -141,7 +149,7 @@ const READ = (() => {
     for (let i = 0; i < run.length; i++) {
       const q = run[i], mid = (q.x + q.r) / 2; if (q.s) continue;
       if (q.r - q.x > cap * 1.9 && mid < X.sd) {
-        const raw = await cell(im, [q.x - 1, box[1], q.r + 1, box[3]], N + ':'), t = time(raw), end = mid > (X.st + X.sd) / 2, n = run[i + 1]; if (!t || +t[4] % 5 || !twin(words, q.x, q.r, box[1], box[3], /^(\d{4})/, t.replace(':', '')) && !await again(im, [q.x - 1, box[1], q.r + 1, box[3]], N + ':', t.replace(':', ''))) bad.push(end ? '퇴근 시각' : '출근 시각');
+        const raw = await cell(im, [q.x - 1, box[1], q.r + 1, box[3]], N + ':'), t = time(raw), end = mid > (X.st + X.sd) / 2, n = run[i + 1]; const hit = v => v === t.replace(':', ''); if (!t || (+t[4] % 5 ? !end || !await twice(im, [q.x - 1, box[1], q.r + 1, box[3]], N + ':', hit) : !twin(words, q.x, q.r, box[1], box[3], /^(\d{4})/, t.replace(':', '')) && !await again(im, [q.x - 1, box[1], q.r + 1, box[3]], N + ':', t.replace(':', '')))) bad.push(end ? '퇴근 시각' : '출근 시각');
         if (end) { o.b = t; if (n && n.s && n.x - q.r < cap && n.r - n.x > cap * .7) { const p = (await cell(im, [n.x - 1, box[1], n.r + 1, box[3]], '+12L')).match(/\+?([12])/); o.plus = p ? +p[1] : 1; } } else o.a = t;
       } else if (q.x > X.sd - cap * .5) { o.sd = (await cell(im, [q.x - 1, box[1], q.r + 1, box[3]], AZ + N)).replace(/ /g, '').slice(0, 5); if (!await again(im, [q.x - 1, box[1], q.r + 1, box[3]], AZ + N, o.sd)) bad.push('SD 약자'); }
     }
@@ -174,13 +182,12 @@ const READ = (() => {
       for (const q of g) { if (!cur || q.x - cur.r > cap * 1.15) { cur = {x: q.x, r: q.r}; const c = cols.reduce((m, v) => Math.abs(v[1] - q.x) < Math.abs(m[1] - q.x) ? v : m)[0]; if (C[c]) C[c].r = q.r, cur = C[c]; else C[c] = cur; } else cur.r = q.r; }
       const get = async (c, l) => C[c] ? up(await cell(im, [C[c].x - 1, r.a - 2 * k, C[c].r + 1, r.b + 2 * k], l)) : '', redo = async (c, l, ok) => ok((await cell(im, [C[c].x - 1, r.a - 2 * k, C[c].r + 1, r.b + 2 * k], l, '7', 56)).replace(/[^A-Z0-9]/g, '')), same = (c, re, got) => twin(words, C[c].x, C[c].r, r.a, r.b, re, got);
       const code = await get('duty', AZ + N); if (/^[DP]U[TL]Y$/.test(code)) continue;
-      const day = r.i < 0 ? before : out[r.i], bad = []; if (!code) { if (C.duty || C.sec) day.miss = 1; continue; }
-      const sect = await get('sec', AZ);
+      const day = r.i < 0 ? before : out[r.i], bad = []; const sect = await get('sec', AZ), two = sect.length === 6 && known.has(sect.slice(0, 3)) && known.has(sect.slice(3)); if (!code && !two) { if (C.duty || C.sec) day.miss = 1; continue; }
       if (C.sec) {
-        const T = async (c, name) => { const v = await get(c, N + 'L+'); if (!v) return ['', 0]; const m = v.match(/^(\d{4})(.*)$/), t = m ? time(m[1]) : '', p = m && m[2].match(/\+\D?([12])$/); if (!t || +t[4] % 5 || !same(c, /^(\d{4})/, m[1]) && !await redo(c, N, v => v.slice(0, 4) === m[1])) bad.push(name); return [t, p ? +p[1] : 0]; };
+        const T = async (c, name) => { if (!C[c]) return ['', 0]; const B = [C[c].x - 1, r.a - 2 * k, C[c].r + 1, r.b + 2 * k]; let v = await get(c, N + 'L+'); for (const [mode, size] of [['7', 56], ['8', 30], ['7', 46]]) if (!/^\d{4}/.test(v) || !time(v.slice(0, 4))) v = up(await cell(im, B, N + 'L+', mode, size)); if (!v) { bad.push(name); return ['', 0]; } const m = v.match(/^(\d{4})(.*)$/), hit = q => q.slice(0, 4) === m[1], t = m ? time(m[1]) : '', p = m && m[2].match(/\+\D?([12])$/); if (!t || (+t[4] % 5 ? c === 'ds' || !await twice(im, B, N, hit) : !same(c, /^(\d{4})/, m[1]) && !await redo(c, N, hit))) bad.push(name); return [t, p ? +p[1] : 0]; };
         const no = (await get('duty', N)).replace(/^0+/, ''), a = await T('ds', '출근 시각'), b = await T('dep', '이륙 시각'), c = await T('arr', '도착 시각'), e = await T('de', '퇴근 시각'), type = plane(await get('ac', AZ + N));
         if (sect.length !== 6 || !same('sec', /^([A-Z]{6})$/, sect) && !await redo('sec', AZ, v => v === sect)) bad.push('공항'); if (!/^\d{2,4}$/.test(no) || !same('duty', /^0*(\d+)$/, no) && !await redo('duty', N, v => v.replace(/^0+/, '') === no)) bad.push('편명');
-        day.items.push({type: 'flight', no: 'CX' + no, from: sect.slice(0, 3), to: sect.slice(3, 6), ac: good(type), sd: (await get('sd', AZ + N)).slice(0, 5), dutyStart: a[0], dep: b[0], depPlus: b[1], arr: c[0], arrPlus: c[1], dutyEnd: e[0], dutyEndPlus: e[1], bad});
+        day.items.push({type: 'flight', no: /^\d{2,4}$/.test(no) ? 'CX' + no : '', from: sect.slice(0, 3), to: sect.slice(3, 6), ac: good(type), sd: (await get('sd', AZ + N)).slice(0, 5), dutyStart: a[0], dep: b[0], depPlus: b[1], arr: c[0], arrPlus: c[1], dutyEnd: e[0], dutyEndPlus: e[1], bad});
       } else day.items.push({type: 'code', code: code.slice(0, 6), bad: /^[A-Z][A-Z0-9]{0,5}$/.test(code) ? bad : ['근무 약자']});
     }
     if (out.length) out[out.length - 1].last = 1;
@@ -242,6 +249,7 @@ const READ = (() => {
     return days;
   }
   async function files(list, {say = () => {}, ports = [], sds = [], hop = () => null, now = Date.now()} = {}) {
+    known = new Set(ports);
     await start(); const pages = []; let miss = 0;
     for (let i = 0; i < list.length; i++) { say(i); const r = await one(list[i], now); if (r && r.days.length) pages.push(r); else miss++; }
     if (!pages.length) throw {code: 'none'};
