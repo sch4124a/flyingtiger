@@ -101,7 +101,7 @@ async function pull() {
   }
   S.pulling = false;
 }
-// 이 기기에 남겨 두는 사본에는 누구나 볼 수 있는 내용만 담는다
+// 이 기기에 남겨 두는 사본
 const plain = j => ({months: j.months, live: j.live, guides: j.guides, codes: j.codes, hint: j.hint, plans: (j.plans || []).filter(p => !p.own).map(({id, own, ...p}) => p)});
 const shown = () => plain({months: S.months, live: S.srv, guides: {}, codes: S.codes, hint: S.hint, plans: S.rawPlans});
 // Claude 버전에 남겨 두는 사본. 커넥터를 허용하기 전에도 바로 보이게 한다
@@ -125,12 +125,12 @@ async function saveWord(code, w, msg) {
   const old = S.codes[code]; await put({op: 'code', word: {code, ...w}}); S.ask = '';
   toast(msg || '기억해 둘게요', () => saveWord(code, old || {}, '되돌렸어요'));
 }
-// 비밀번호로 연 화면을 닫고 누구나 보는 화면으로 돌아간다
+// 고치기를 마치고 화면을 잠근다
 function shut(quiet) {
   if (!WEB || !S.tok) return; const tok = S.tok, keep = shown();
   S.tok = ''; store.set('tok', ''); S.sel = null; S.town = ''; S.wx = {}; S.ask = ''; S.pinNote = ''; for (const d of ['dlg', 'guide']) if ($(d).open) $(d).close(); $('dlg').innerHTML = $('guide').innerHTML = ''; $('toast').hidden = true; $('toast').innerHTML = '';
   inputKey = ''; for (const n of ['trip', 'tiles', 'wear', 'pack', 'sky', 'quick', 'plan', 'cities', 'input']) { $(n).innerHTML = ''; delete $(n).dataset.k; delete $(n).dataset.c; }
-  take(keep); call({op: 'out', tok}).catch(() => {}); if (!quiet) toast('비밀번호로 연 화면을 닫았어요');
+  take(keep); call({op: 'out', tok}).catch(() => {}); if (!quiet) toast('화면을 잠갔어요');
 }
 
 // ── 실시간: Supabase에 만들어 둔 함수가 홍콩공항 기록과 위치 신호를 모아 온다 ──
@@ -305,7 +305,7 @@ function renderTiles(v) {
 }
 // ── 옷차림과 챙길 옷 ──
 const wxKey = (c, a, z) => (a ? `${c}:${a}:${z}` : c);
-// 비행기 모드에서도 옷차림이 나오도록, 누구나 보는 스케줄에 있는 도시의 예보만 이 기기에 남긴다
+// 비행기 모드에서도 옷차림이 나오도록, 스케줄에 있는 도시의 예보를 이 기기에 남긴다
 const wxTowns = () => new Set([BASE, 'ICN', ...S.trips.flatMap(t => t.stops.map(s => s.code)), ...S.rawPlans.filter(p => !p.own).map(p => p.code)]);
 function keepWx(load) {
   if (!WEB) return;
@@ -769,9 +769,8 @@ function openGuide() {
     ['<div class="gcal">' + ['turn', '', 'layover', 'layover', '', 'leave', 'leave', 'leave'].map(c => `<i class="${c}"></i>`).join('') + '</div>', '한 달 일정', `${tab('일정')}에서 달력으로 봐요. 초록은 레이오버, 모래색은 턴이에요. 날짜를 누르면 그 비행을 찾아 줘요.`],
     ['<div class="gcity"><b>도시</b></div>', '어떤 도시인지', `${tab('도시')}에서 지금 몇 시인지, 뭐가 맛있고 유명한지 볼 수 있어요.`],
     [`<div class="gwear">${hang('coat')}${hang('sweater')}</div>`, '뭐 입을지', '일정 아래에 지금 있는 도시 날씨에 맞는 옷이 걸려 있어요. 막대는 입는 시간이에요. "추워요"나 "더워요"를 누르면 다음부터 거기에 맞춰 골라요. 자고 오는 비행이 있으면 챙길 옷도 나와요.'],
-    WEB ? ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z"/></svg></div>', '스케줄 고치기', `${tab('수정')}에서 비밀번호를 넣고 근무표 캡처를 올리면 저절로 채워져요. 편명을 몰라도 출발지와 도착지, 시각을 넣으면 찾아 줘요. 하루씩 고칠 수도 있고, 쉬는 날에 놀러 가거나 한국에 가는 일정도 여기서 넣어요. 비밀번호를 몰라도 보는 건 모두 할 수 있어요.`] :
-      ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7"/></svg></div>', '스케줄 넣기', `${tab('입력')}에 스케줄 캡처를 올리면 Claude가 읽어요. 편명을 몰라도 출발지와 도착지, 시각을 넣으면 찾아 줘요. 저장하면 공유 링크에도 나와요. 놀러 가거나 한국에 가는 날도 여기서 넣어요.`]];
-  if (S.txt && S.txt.help) rows.push(['<div class="glock"><svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M4 20L20 4"/></svg></div>', esc(S.txt.help[0]), esc(S.txt.help[1])]);
+    WEB ? ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z"/></svg></div>', '스케줄 고치기', `${tab('수정')}에서 비밀번호를 넣고 근무표 캡처를 올리면 저절로 채워져요. 편명을 몰라도 출발지와 도착지, 시각을 넣으면 찾아 줘요. 하루씩 고칠 수도 있어요. 보는 건 비밀번호 없이 할 수 있어요.`] :
+      ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7"/></svg></div>', '스케줄 넣기', `${tab('입력')}에 스케줄 캡처를 올리면 Claude가 읽어요. 편명을 몰라도 출발지와 도착지, 시각을 넣으면 찾아 줘요. 저장하면 공유 링크에도 나와요.`]];
   if (WEB) rows.push(['<div class="ghome"><img src="icon.png" alt=""></div>', '홈 화면에 아이콘 만들기', APPED ? '지금 홈 화면 아이콘으로 열었어요. 다음에도 이 아이콘만 누르면 돼요.' : iconSay(), APPED ? '' : iconHelp()],
     ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M12 19.5h.01M8.5 15.8a5 5 0 0 1 7 0M5.2 12.3a9.8 9.8 0 0 1 3.6-2.3M18.8 12.3a9.8 9.8 0 0 0-4.6-2.6M2 8.8a14.6 14.6 0 0 1 3.6-2.5M22 8.8A14.6 14.6 0 0 0 10.4 5M3 3l18 18"/></svg></div>', '비행기 모드에서 보기', `${!('serviceWorker' in navigator) ? '이 브라우저에서는 비행기 모드일 때 열 수 없어요. Safari나 Chrome으로 열어 주세요.' : '인터넷이 될 때 한 번 열어 두면 비행기 모드에서도 열려요. 마지막으로 받은 스케줄과 날씨가 나오고, 지금 어디쯤인지는 예정 시각으로 계산해요. 실제 위치와 스케줄 고치기는 인터넷이 있어야 해요.'}${APPED || !('serviceWorker' in navigator) ? '' : ' 아이콘을 만들었다면 그 아이콘으로도 인터넷이 될 때 한 번 열어 두세요.'}<b class="gok" id="g-off" hidden></b>`]);
   g.innerHTML = `<div class="ghead"><h2 id="g-title" tabindex="-1" autofocus>사용법</h2><button class="gx" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><ul>${rows.map(([v, t, d, more]) => `<li><div class="gv" aria-hidden="true">${v}</div><div><h3>${t}</h3><p>${d}</p>${more || ''}</div></li>`).join('')}</ul><p class="gend"><button class="btn">알겠어요</button></p>`;
@@ -802,7 +801,7 @@ landReady.then(() => { if (lastMap && V.name === 'now') { paint(lastMap); if ($(
 const tick = () => { if (!document.hidden) { if (V.name === 'now' || V.name === 'plan' || (V.name === 'city' && !V.code)) render(); if ((WEB || store.get('live') === '1') && (S.cut || Date.now() - S.at > (S.loaded ? 4 : .8) * MIN)) pull().then(auto); else auto(); fresh(); } };
 setTimeout(() => { tick(); setInterval(tick, 60000); }, 60000 - Date.now() % 60000 + 50);
 let gone = 0; document.addEventListener('visibilitychange', () => {
-  // 비밀번호로 연 채 자리를 비우면 닫는다. "다시 묻지 않기"를 고른 기기는 그대로 둔다
+  // 잠금을 푼 채 자리를 비우면 다시 잠근다. "다시 묻지 않기"를 고른 기기는 그대로 둔다
   if (document.hidden) gone = Date.now(); else if (gone && Date.now() - gone > 15 * MIN && !store.get('tok')) shut(true);
   tick();
 });
