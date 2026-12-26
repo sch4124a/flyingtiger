@@ -47,11 +47,32 @@ async function bootWeb() {
   if (!KEY) { S.fail = '주소 뒷부분이 빠진 것 같아요. 받은 링크를 그대로 눌러서 열어 주세요.'; return render(); }
   store.set('k', KEY); S.tok = store.get('tok') || '';
   if (!new URLSearchParams(location.search).get('k')) history.replaceState(null, '', `?k=${encodeURIComponent(KEY)}${location.hash}`);
-  try { const c = JSON.parse(store.get('snap')); if (c && c.months) take(c); } catch {}
-  await pull(); auto();
+  try { const c = JSON.parse(store.get('snap')); if (c && c.months) { S.got = +store.get('got') || 0; keepWx(true); take(c); } } catch {}
+  await pull(); auto(); shelf();
+  if (S.at) setTimeout(() => { if (!document.hidden) townsFor(Date.now()).forEach(c => wx(c)); }, 5000);
 }
+// 인터넷이 없을 때: 이 기기에 남은 사본으로 보여 주고, 다시 연결되면 바로 새로 받는다
+const cut = () => WEB && (navigator.onLine === false || S.cut);
+const cutLine = () => { const H = home(), n = Date.now(), d = S.got && dayDiff(dateKey(S.got, H), dateKey(n, H)); return `${navigator.onLine === false ? '인터넷이 없어서' : '지금은 연결이 잘 안 돼서'} ${S.got ? `${d ? `${mdw(S.got, H)} ` : '오늘 '}${hm(S.got, H)}에 받은 내용으로 보여 드려요.` : '전에 받은 내용으로 보여 드려요.'}`; };
+if (WEB) {
+  window.addEventListener('online', () => { for (const k in S.wx) if (S.wx[k].bad) S.wx[k].at = 0; pull().then(() => { S.note = ''; auto(); render(); fresh(); }); });
+  window.addEventListener('offline', () => { S.note = ''; render(); });
+}
+// 화면 파일을 이 기기에 담아 두는 일은 sw.js가 한다
+async function shelf() {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    await navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'}); const g = await navigator.serviceWorker.ready;
+    if (APPED && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    const go = () => { if (g.active) g.active.postMessage('fonts'); if (S.at && !store.get('off')) { store.set('off', '1'); toast('이제 비행기 모드에서도 열려요'); } };
+    if (navigator.serviceWorker.controller) setTimeout(go, 3000); else navigator.serviceWorker.addEventListener('controllerchange', () => setTimeout(go, 1500), {once: true});
+  } catch {}
+}
+const APPED = navigator.standalone === true || matchMedia('(display-mode:standalone)').matches;
+let asked = null; // 안드로이드가 건네주는 설치 창
+if (WEB) { window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); asked = e; }); window.addEventListener('appinstalled', () => { asked = null; }); }
 async function call(body) {
-  const r = await fetch(API, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({k: KEY, ...body})}), j = await r.json();
+  const r = await fetch(API, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({k: KEY, ...body}), signal: AbortSignal.timeout ? AbortSignal.timeout(40000) : undefined}), j = await r.json();
   if (j.err) throw {code: j.err, left: j.left, sec: j.sec}; return j;
 }
 async function sql(query) {
@@ -69,14 +90,14 @@ function take(j) {
   rebuild(); render(); return changed;
 }
 async function pull() {
-  if (S.pulling || document.hidden) return; S.pulling = true; const had = S.at;
+  if (S.pulling || document.hidden) return; if (WEB && navigator.onLine === false) { if (!S.loaded) S.fail = '처음 한 번은 인터넷에 연결하고 열어 주세요. 그다음부터는 비행기 모드에서도 열려요.'; S.cut = true; return render(); } S.pulling = true; const had = S.at;
   try {
     const t = S.tok, j = WEB ? await call({op: 'get', tok: t || undefined}) : await owner({op: 'get'}); if (WEB && t !== S.tok) { S.pulling = false; return; } S.at = Date.now();
-    if (WEB) store.set('snap', JSON.stringify(plain(j))); else mirror(j);
+    S.cut = false; S.got = S.at; if (WEB) { store.set('snap', JSON.stringify(plain(j))); store.set('got', String(S.at)); } else mirror(j);
     if (take(j) && had) toast('스케줄이 새로 바뀌었어요');
   } catch (e) {
     if (WEB && e && e.code === 'key') { S.fail = '이 링크는 더 이상 쓸 수 없어요. 새 링크를 받아 주세요.'; S.loaded = false; store.set('snap', ''); render(); }
-    else if (WEB && !S.loaded) { S.fail = '서버에 연결하지 못했어요. 1분마다 다시 시도할게요.'; render(); }
+    else if (WEB) { S.cut = !(e && e.code && e.code !== 'server'); if (!S.loaded) S.fail = '서버에 연결하지 못했어요. 1분마다 다시 시도할게요.'; render(); }
   }
   S.pulling = false;
 }
@@ -85,7 +106,7 @@ const plain = j => ({months: j.months, live: j.live, guides: j.guides, codes: j.
 const shown = () => plain({months: S.months, live: S.srv, guides: {}, codes: S.codes, hint: S.hint, plans: S.rawPlans});
 // Claude 버전에 남겨 두는 사본. 커넥터를 허용하기 전에도 바로 보이게 한다
 async function mirror(j) { if (!S.db || !S.copy) return; for (const [m, v] of Object.entries(j.months)) if (flatKey(v) !== flatKey(S.copy[m])) await S.db.doc('roster/' + m).set(v).catch(() => {}); }
-const why = e => ({pin: `비밀번호가 맞지 않아요. ${e.left}번 더 틀리면 잠시 잠겨요.`, locked: `여러 번 틀려서 잠겼어요. ${span((e.sec || 60) * 1000)} 뒤에 다시 넣어 주세요.`, again: '비밀번호를 다시 넣어 주세요.', bad: '저장할 수 없는 내용이 있어요. 날짜와 시각을 확인해 주세요.', not_granted: '저장하려면 Supabase 연결을 허용해 주세요.', approval_required: '저장하려면 Supabase 연결을 허용해 주세요.', consent_required: '저장하려면 Supabase 연결을 허용해 주세요.'}[e && e.code] || '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.');
+const why = e => ({pin: `비밀번호가 맞지 않아요. ${e.left}번 더 틀리면 잠시 잠겨요.`, locked: `여러 번 틀려서 잠겼어요. ${span((e.sec || 60) * 1000)} 뒤에 다시 넣어 주세요.`, again: '비밀번호를 다시 넣어 주세요.', bad: '저장할 수 없는 내용이 있어요. 날짜와 시각을 확인해 주세요.', not_granted: '저장하려면 Supabase 연결을 허용해 주세요.', approval_required: '저장하려면 Supabase 연결을 허용해 주세요.', consent_required: '저장하려면 Supabase 연결을 허용해 주세요.'}[e && e.code] || (navigator.onLine === false ? '인터넷에 연결되면 저장할 수 있어요.' : '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.'));
 async function saveDays(map, msg) {
   const before = {}; for (const k of Object.keys(map)) before[k] = S.raw[k];
   await put({op: 'save', days: map});
@@ -120,7 +141,7 @@ const ERR = {
   tool_error: '추적 서버가 쉬고 있을 수 있어요. Supabase에서 이 프로젝트를 깨워 주세요.', blocked_by_policy: '이 화면에서는 실시간 연결을 쓸 수 없어요.'};
 const inWindow = l => { const n = Date.now(); return n > l.dep - 26 * HOUR && l.dep > n - 40 * DAY; };
 async function refresh(l, quiet) {
-  if (S.busy) return; S.busy = true; if (!quiet) S.note = '공항 기록과 위치를 확인하고 있어요.'; render();
+  if (S.busy) return; if (WEB && navigator.onLine === false) { if (!quiet) toast('인터넷에 연결되면 새로 받아 올게요'); return; } S.busy = true; if (!quiet) S.note = '공항 기록과 위치를 확인하고 있어요.'; render();
   try {
     const iso = t => new Date(t).toISOString(), old = liveOf(l), reg = old && old.plane && old.plane.reg;
     if (!/^CX\d{1,4}$/.test(l.no) || !/^[A-Z]{3}$/.test(l.from + '') || !/^[A-Z]{3}$/.test(l.to + '') || !/^\d{4}-\d\d-\d\d$/.test(l.date)) throw {code: 'skip', message: '캐세이퍼시픽 편명만 추적할 수 있어요.'};
@@ -139,7 +160,7 @@ async function refresh(l, quiet) {
 }
 const flat = d => d && {...d, trail: (d.trail || []).map(t => (Array.isArray(t) ? t : t.p))};
 function auto() {
-  if ((!WEB && store.get('live') !== '1') || document.hidden || S.busy || !S.loaded) return;
+  if ((!WEB && store.get('live') !== '1') || (WEB && navigator.onLine === false) || document.hidden || S.busy || !S.loaded) return;
   const n = Date.now(), at = x => (liveOf(x) || {}).at || 0, l = S.legs.find(x => n > (x.ds || x.dep) - HOUR && n < x.arr + 5 * HOUR && !(liveNow(x) || {}).arrReal);
   if (l) { if (n - at(l) > 3 * MIN) refresh(l, true); return; }
   // 끝난 비행인데 최종 기록이 없으면 한 번 더 받아 온다
@@ -201,6 +222,7 @@ function words(v, now) {
   return l ? [`${N0}의 다음 비행`, `${relDay(dateKey(l.ds || l.dep, l.a.tz), now)} ${l.b.name}행`, nx] : ['오늘 스케줄이 없어요', '다음 스케줄을 넣어 주세요', WEB ? '수정 화면에서 넣을 수 있어요.' : '캡처를 올리면 Claude가 읽어서 채워요.'];
 }
 function sourceLine(v, now) {
+  if (cut() && S.loaded) return esc(`${cutLine()}${v.s === 'air' ? ' 비행기 위치는 예정 시각으로 계산했어요.' : ''}`);
   if (S.note) return esc(S.note) + (S.srcs && S.srcs.length ? ' ' + S.srcs.map(s => `<a href="${esc(s.url)}">${esc(s.title || '출처')}</a>`).join(', ') : '');
   const e = v.eff; if (!e || !v.leg) return '';
   const p = e.pos, H = home();
@@ -283,12 +305,19 @@ function renderTiles(v) {
 }
 // ── 옷차림과 챙길 옷 ──
 const wxKey = (c, a, z) => (a ? `${c}:${a}:${z}` : c);
-// 날씨는 서버가 받아 온다. 없으면 부르고, 오면 다시 그린다. 날씨는 이 기기에 저장하지 않는다
+// 비행기 모드에서도 옷차림이 나오도록, 누구나 보는 스케줄에 있는 도시의 예보만 이 기기에 남긴다
+const wxTowns = () => new Set([BASE, 'ICN', ...S.trips.flatMap(t => t.stops.map(s => s.code)), ...S.rawPlans.filter(p => !p.own).map(p => p.code)]);
+function keepWx(load) {
+  if (!WEB) return;
+  if (load) { try { for (const [c, o] of Object.entries(JSON.parse(store.get('wx')) || {})) if (o && o.v && Date.now() - o.at < 14 * DAY) S.wx[c] = {v: o.v, at: o.at, got: o.at}; } catch {} return; }
+  const ok = wxTowns(); store.set('wx', JSON.stringify(Object.fromEntries(Object.entries(S.wx).filter(([k, o]) => ok.has(k) && o.v && o.got).map(([k, o]) => [k, {v: o.v, at: o.got}]))));
+}
+// 날씨는 서버가 받아 온다. 없으면 부르고, 오면 다시 그린다
 function wx(c, a, z) {
   const k = wxKey(c, a, z), o = S.wx[k] || {}, age = Date.now() - (o.at || 0); if (!WEB && store.get('live') !== '1') return null;
-  if (!o.busy && age > (o.v ? 50 : o.bad ? 3 : 0) * MIN) {
+  if (!o.busy && !(WEB && navigator.onLine === false) && age > (o.v ? 50 : o.bad ? 3 : 0) * MIN) {
     const box = S.wx[k] = {...o, busy: true, at: Date.now()};
-    (WEB ? call({op: 'wx', c, a, z}) : owner({op: 'wx', c, a, z})).then(v => { box.v = v; box.bad = false; }, () => { box.bad = true; }).then(() => { box.busy = false; if (S.wx[k] === box && V.name === 'now') { renderWear(Date.now()); renderPack(Date.now()); } });
+    (WEB ? call({op: 'wx', c, a, z}) : owner({op: 'wx', c, a, z})).then(v => { box.v = v; box.bad = false; box.got = Date.now(); keepWx(); }, () => { box.bad = true; }).then(() => { box.busy = false; if (S.wx[k] === box && V.name === 'now') { renderWear(Date.now()); renderPack(Date.now()); } });
   }
   return o.v || null;
 }
@@ -321,12 +350,13 @@ function nextAway(now) {
   const b = S.plans.filter(p => p.d0 > now).map(p => ({code: p.code, from: p.from, a: p.a, z: p.z, go: p.from}));
   return [...a, ...b].sort((x, y) => x.go - y.go)[0] || null;
 }
+function townsFor(now) { const nx = nextAway(now), seen = new Set(); return [dressFor(now).code, BASE, 'ICN', nx && nx.code].filter(c => c && !seen.has(city(c).name) && seen.add(city(c).name)); }
 function renderWear(now) {
   const el = $('wear'); if (!S.loaded) return; el.hidden = false;
-  const d = dressFor(now), nx = nextAway(now), seen = new Set(), towns = [d.code, BASE, 'ICN', nx && nx.code].filter(c => c && !seen.has(city(c).name) && seen.add(city(c).name));
+  const d = dressFor(now), towns = townsFor(now);
   const code = towns.includes(S.town) ? S.town : d.code, c = city(code), r = wearDay(code, code === d.code ? d.at : now, now), pick = r && pickWear(r.H, S.adj);
   const pills = `<div class="towns" role="group" aria-label="도시 고르기">${towns.map(t => `<button data-t="${t}" aria-pressed="${t === code}">${esc(city(t).name)}${t === d.code ? '<i class="sr"> 지금 있는 도시</i>' : ''}</button>`).join('')}</div>`;
-  const off = !WEB && store.get('live') !== '1', lost = off ? '서버에 연결하면 날씨에 맞는 옷이 나와요.' : wxBad(code) || (S.wx[code] && S.wx[code].v) ? '지금은 날씨를 가져오지 못했어요. 잠시 뒤 다시 보여 드릴게요.' : '날씨를 보고 옷을 고르고 있어요.';
+  const off = !WEB && store.get('live') !== '1', lost = off ? '서버에 연결하면 날씨에 맞는 옷이 나와요.' : cut() ? '인터넷에 연결되면 날씨에 맞는 옷이 나와요.' : wxBad(code) || (S.wx[code] && S.wx[code].v) ? '지금은 날씨를 가져오지 못했어요. 잠시 뒤 다시 보여 드릴게요.' : '날씨를 보고 옷을 고르고 있어요.';
   const h = parts(now, c.tz), key = JSON.stringify([code, towns, S.adj, pick || lost, r && [r.key, r.today, r.land, r.diff, r.near, r.today && h.h, Math.floor(h.mi / 15)]]); if (el.dataset.k === key) return; el.dataset.k = key;
   let html = '';
   if (!pick) html = `${pills}<h2>${esc(c.name)} 옷차림</h2><p class="lead">${lost}</p>${off ? '<p style="margin-top:16px"><button class="btn line" id="w-on">연결하기</button></p>' : ''}<div class="rails"><div class="rail empty" style="--n:3"></div></div>`;
@@ -479,7 +509,7 @@ function renderInput(force) {
   if (!open) {
     el.innerHTML = `<h2>스케줄 고치기</h2><p class="lead">보는 건 누구나 할 수 있고, 고칠 때만 비밀번호가 필요해요.</p><div class="cols"><form class="box lock" id="lock"><h3>비밀번호</h3>${S.hint ? `<p>힌트: <b>${esc(S.hint)}</b></p>` : ''}<input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="20" aria-label="비밀번호"><label class="chk"><input type="checkbox" id="pin-keep">이 기기에서는 다시 묻지 않기</label><p class="late" role="alert" id="pin-note">${esc(S.pinNote)}</p><button class="btn" id="b-pin">열기</button></form>${prefs}</div>`;
     setPrefs();
-    $('lock').onsubmit = async e => { e.preventDefault(); const pin = $('pin').value.trim(); if (!pin) return; $('b-pin').disabled = true; try { const j = await call({op: 'pin', pin, keep: $('pin-keep').checked}); S.tok = j.tok; if ($('pin-keep').checked) store.set('tok', j.tok); S.pinNote = ''; S.at = Date.now(); take(j); } catch (x) { S.pinNote = x && ['pin', 'locked'].includes(x.code) ? why(x) : '확인하지 못했어요. 잠시 뒤 다시 눌러 주세요.'; } renderInput(true); if ($('pin')) $('pin').focus(); };
+    $('lock').onsubmit = async e => { e.preventDefault(); const pin = $('pin').value.trim(); if (!pin) return; $('b-pin').disabled = true; try { const j = await call({op: 'pin', pin, keep: $('pin-keep').checked}); S.tok = j.tok; if ($('pin-keep').checked) store.set('tok', j.tok); S.pinNote = ''; S.at = Date.now(); take(j); } catch (x) { S.pinNote = x && ['pin', 'locked'].includes(x.code) ? why(x) : navigator.onLine === false ? '스케줄 고치기는 인터넷에 연결되면 할 수 있어요.' : '확인하지 못했어요. 잠시 뒤 다시 눌러 주세요.'; } renderInput(true); if ($('pin')) $('pin').focus(); };
     return;
   }
   const soon = S.plans.filter(p => p.to > Date.now());
@@ -715,6 +745,19 @@ function askNew(map) {
 }
 
 // ── 사용법 ──
+// 기기와 브라우저마다 다른 홈 화면 추가 방법. 지금 쓰는 것을 먼저 펼친다
+const HOWTO = [
+  ['is', '아이폰 Safari', ['화면 아래 공유 버튼(네모에서 위로 나가는 화살표)을 눌러요. 안 보이면 주소창 옆 점 세 개(⋯)를 누르고 "공유"를 골라요.', '목록을 내려 "홈 화면에 추가"를 눌러요.', '"웹 앱으로 열기"가 있으면 켠 채로 두고 "추가"를 눌러요.']],
+  ['ic', '아이폰 Chrome', ['주소창 오른쪽의 공유 버튼을 눌러요.', '목록을 내려 "홈 화면에 추가"를 눌러요. 안 보이면 "더 보기"를 먼저 눌러요.', '"추가"를 눌러요.']],
+  ['ac', '안드로이드 Chrome', ['오른쪽 위 점 세 개(⋮)를 눌러요.', '"홈 화면에 추가"나 "앱 설치"를 눌러요.', '"설치"나 "추가"를 눌러요.']],
+  ['as', '삼성 인터넷', ['오른쪽 아래 메뉴(≡)를 눌러요.', '"현재 페이지 추가"를 누르고 "홈 화면"을 골라요.', '"추가"를 눌러요.']]];
+function mine() { const u = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1); return ios ? (/CriOS/.test(u) ? 'ic' : 'is') : /SamsungBrowser/.test(u) ? 'as' : /Android/.test(u) ? 'ac' : 'is'; }
+const KAKAO = /KAKAOTALK/i.test(navigator.userAgent);
+const iconSay = () => (KAKAO ? `<b>카카오톡 안에서는 아이콘을 만들 수 없어요.</b> ${/^i/.test(mine()) ? '오른쪽 아래 공유 버튼을 눌러 Safari나 Chrome으로' : '오른쪽 아래 더보기(⋮)에서 "다른 브라우저로 열기"를 눌러'} 먼저 열어 주세요.` : '아이콘을 만들어 두면 앱처럼 바로 열려요.');
+function iconHelp() {
+  const m = KAKAO ? '' : mine();
+  return `${asked ? '<button class="btn" id="g-add">홈 화면에 추가</button>' : ''}<div class="how">${HOWTO.map(([k, n, l]) => `<details name="how" ${k === m ? 'open' : ''}><summary>${n}</summary><ol>${l.map(t => `<li>${t}</li>`).join('')}</ol></details>`).join('')}</div>`;
+}
 function openGuide() {
   const g = $('guide'), H = homeName(), tab = n => `<span class="gtab">${n}</span>`, plane = '<svg viewBox="-12 -12 24 24"><path d="M11 0Q10-1.8 6-1.8H3L-2-9.5h-2.4L-2-1.8l-4 .2L-8-4h-1.6L-8.4 0-9.6 4H-8l2-2.4 4 .2-2.4 7.7H-2L3 1.8h3Q10 1.8 11 0Z"/></svg>';
   const rows = [
@@ -729,8 +772,11 @@ function openGuide() {
     WEB ? ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z"/></svg></div>', '스케줄 고치기', `${tab('수정')}에서 비밀번호를 넣고 근무표 캡처를 올리면 저절로 채워져요. 편명을 몰라도 출발지와 도착지, 시각을 넣으면 찾아 줘요. 하루씩 고칠 수도 있고, 쉬는 날에 놀러 가거나 한국에 가는 일정도 여기서 넣어요. 비밀번호를 몰라도 보는 건 모두 할 수 있어요.`] :
       ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7"/></svg></div>', '스케줄 넣기', `${tab('입력')}에 스케줄 캡처를 올리면 Claude가 읽어요. 편명을 몰라도 출발지와 도착지, 시각을 넣으면 찾아 줘요. 저장하면 공유 링크에도 나와요. 놀러 가거나 한국에 가는 날도 여기서 넣어요.`]];
   if (S.txt && S.txt.help) rows.push(['<div class="glock"><svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M4 20L20 4"/></svg></div>', esc(S.txt.help[0]), esc(S.txt.help[1])]);
-  if (WEB) rows.push(['<div class="ghome"><img src="icon.png" alt=""></div>', '앱처럼 쓰기', '아이폰은 Safari의 공유 메뉴에서, 안드로이드는 Chrome 메뉴에서 "홈 화면에 추가"를 누르면 아이콘이 생겨요. 카카오톡에서 열었다면 먼저 Safari나 Chrome으로 열어 주세요.']);
-  g.innerHTML = `<div class="ghead"><h2 id="g-title" tabindex="-1" autofocus>사용법</h2><button class="gx" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><ul>${rows.map(([v, t, d]) => `<li><div class="gv" aria-hidden="true">${v}</div><div><h3>${t}</h3><p>${d}</p></div></li>`).join('')}</ul><p class="gend"><button class="btn">알겠어요</button></p>`;
+  if (WEB) rows.push(['<div class="ghome"><img src="icon.png" alt=""></div>', '홈 화면에 아이콘 만들기', APPED ? '지금 홈 화면 아이콘으로 열었어요. 다음에도 이 아이콘만 누르면 돼요.' : iconSay(), APPED ? '' : iconHelp()],
+    ['<div class="glock"><svg viewBox="0 0 24 24"><path d="M12 19.5h.01M8.5 15.8a5 5 0 0 1 7 0M5.2 12.3a9.8 9.8 0 0 1 3.6-2.3M18.8 12.3a9.8 9.8 0 0 0-4.6-2.6M2 8.8a14.6 14.6 0 0 1 3.6-2.5M22 8.8A14.6 14.6 0 0 0 10.4 5M3 3l18 18"/></svg></div>', '비행기 모드에서 보기', `${!('serviceWorker' in navigator) ? '이 브라우저에서는 비행기 모드일 때 열 수 없어요. Safari나 Chrome으로 열어 주세요.' : '인터넷이 될 때 한 번 열어 두면 비행기 모드에서도 열려요. 마지막으로 받은 스케줄과 날씨가 나오고, 지금 어디쯤인지는 예정 시각으로 계산해요. 실제 위치와 스케줄 고치기는 인터넷이 있어야 해요.'}${APPED || !('serviceWorker' in navigator) ? '' : ' 아이콘을 만들었다면 그 아이콘으로도 인터넷이 될 때 한 번 열어 두세요.'}<b class="gok" id="g-off" hidden></b>`]);
+  g.innerHTML = `<div class="ghead"><h2 id="g-title" tabindex="-1" autofocus>사용법</h2><button class="gx" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><ul>${rows.map(([v, t, d, more]) => `<li><div class="gv" aria-hidden="true">${v}</div><div><h3>${t}</h3><p>${d}</p>${more || ''}</div></li>`).join('')}</ul><p class="gend"><button class="btn">알겠어요</button></p>`;
+  if ($('g-add')) $('g-add').onclick = async () => { const e = asked; asked = null; if (!e) return; $('g-add').disabled = true; e.prompt(); const r = await e.userChoice.catch(() => null); if (r && r.outcome === 'accepted') g.close(); else if ($('g-add')) $('g-add').remove(); };
+  if ($('g-off') && 'caches' in window) caches.keys().then(async k => { const n = k.find(x => /^shell-/.test(x)), ok = n && navigator.serviceWorker.controller && store.get('snap') && await caches.match('land.json', {cacheName: n}), e = $('g-off'); if (!e || !('serviceWorker' in navigator)) return; e.textContent = ok ? '이 기기는 준비됐어요.' : '아직 준비하고 있어요. 잠시 뒤 다시 열어 보세요.'; e.hidden = false; }).catch(() => {});
   g.querySelectorAll('.gx,.gend .btn').forEach(b => b.onclick = () => g.close());
   g.onclick = e => { if (e.target === g) g.close(); }; g.onclose = () => document.body.classList.remove('still');
   document.body.classList.add('still'); g.showModal(); g.scrollTop = 0;
@@ -753,7 +799,7 @@ function route() {
 function render() { showBar(); V.name === 'now' ? renderNow() : V.name === 'plan' ? renderPlan() : V.name === 'city' ? renderCity(V.code) : renderInput(); }
 const ro1 = new ResizeObserver(() => { if (lastMap && V.name === 'now') { paint(lastMap); if ($('roads')) drawRoads($('roads'), skyRoads); } }); ro1.observe($('hero'));
 landReady.then(() => { if (lastMap && V.name === 'now') { paint(lastMap); if ($('roads')) drawRoads($('roads'), skyRoads); } }); if (document.fonts) document.fonts.ready.then(() => { if (lastMap && V.name === 'now') paint(lastMap); });
-const tick = () => { if (!document.hidden) { if (V.name === 'now' || V.name === 'plan' || (V.name === 'city' && !V.code)) render(); if ((WEB || store.get('live') === '1') && Date.now() - S.at > (S.loaded ? 4 : .8) * MIN) pull().then(auto); else auto(); fresh(); } };
+const tick = () => { if (!document.hidden) { if (V.name === 'now' || V.name === 'plan' || (V.name === 'city' && !V.code)) render(); if ((WEB || store.get('live') === '1') && (S.cut || Date.now() - S.at > (S.loaded ? 4 : .8) * MIN)) pull().then(auto); else auto(); fresh(); } };
 setTimeout(() => { tick(); setInterval(tick, 60000); }, 60000 - Date.now() % 60000 + 50);
 let gone = 0; document.addEventListener('visibilitychange', () => {
   // 비밀번호로 연 채 자리를 비우면 닫는다. "다시 묻지 않기"를 고른 기기는 그대로 둔다
