@@ -2,9 +2,10 @@
 const BASE = 'HKG', MIN = 60000, HOUR = 3600000, DAY = 86400000;
 const pad = n => String(n).padStart(2, '0');
 
+const CLOCK = {}; // 시간대마다 하나만 만들어 두고 쓴다. 매번 만들면 화면을 그리는 시간의 절반이 넘게 든다
 function tzOffset(tz, ms) {
-  const p = {};
-  for (const x of new Intl.DateTimeFormat('en-US', {timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric'}).formatToParts(ms)) p[x.type] = +x.value;
+  const p = {}, f = CLOCK[tz] || (CLOCK[tz] = new Intl.DateTimeFormat('en-US', {timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric'}));
+  for (const x of f.formatToParts(ms)) p[x.type] = +x.value;
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
 }
 // '2025-03-04' + '16:50' + 날짜 넘김(0/1) → UTC ms
@@ -147,11 +148,12 @@ function buildPlans(raw, city) {
 
 // 이 시각에 그녀는 무엇을 하고 있나
 function whereNow(now, legs, trips, days, liveOf, plans) {
-  const eff = l => effWith(l, liveOf, now);
+  const eff = l => effWith(l, liveOf, now), grounded = (t, i) => t.legs.slice(0, i).some(x => eff(x).cancel); // 앞 비행이 결항이면 그 뒤 비행과 머무는 일정도 없다
   for (const l of legs) {
     const e = eff(l), ds = l.ds || l.dep - HOUR, st = l.trip.stops[l.trip.legs.indexOf(l) - 1];
     const out = {leg: l, eff: e, trip: l.trip};
-    if (e.cancel) continue;
+    if (grounded(l.trip, l.trip.legs.indexOf(l))) continue;
+    if (e.cancel) { if (now >= (st && st.kind === 'turn' ? eff(l.trip.legs[l.trip.legs.indexOf(l) - 1]).arr : ds) && now < l.trip.end) return {...out, s: 'cancel', code: l.from}; continue; }
     const started = e.depReal || e.airborne || now >= e.dep;
     if (st && st.kind === 'turn') { const p = l.trip.legs[l.trip.legs.indexOf(l) - 1], pe = eff(p); if (now >= pe.arr && !started) return {...out, s: 'turn', code: l.from}; }
     if (now >= ds && !started) return {...out, s: 'duty', code: l.from};
@@ -161,14 +163,16 @@ function whereNow(now, legs, trips, days, liveOf, plans) {
   }
   for (const t of trips) for (let i = 0; i < t.stops.length; i++) {
     const s = t.stops[i], n = t.legs[i + 1];
-    if (s.kind === 'layover' && now >= s.from && now < s.to) return {s: 'stay', code: s.code, trip: t, stop: s, leg: n, eff: n && eff(n)};
+    if (s.kind === 'layover' && now >= s.from && now < s.to && !grounded(t, i + 1)) return {s: 'stay', code: s.code, trip: t, stop: s, leg: n, eff: n && eff(n)};
   }
-  const next = legs.find(l => (l.ds || l.dep) > now && !eff(l).cancel) || null;
+  const next = legs.find(l => (l.ds || l.dep) > now && !grounded(l.trip, l.trip.legs.indexOf(l) + 1)) || null;
   const p = (plans || []).find(x => now >= x.d0 && now < x.d1);
   if (p) return {s: now < p.from ? 'go' : now < p.to ? 'away' : 'back', code: now < p.to ? p.code : BASE, plan: p, next};
   const today = days[dateKey(now, 'Asia/Hong_Kong')], it = today && today[0];
-  const known = today !== undefined;
-  return {s: it && it.t === 'leave' ? 'leave' : it && it.t === 'off' ? 'off' : it && it.t === 'etc' ? 'etc' : known ? 'home' : 'none', code: BASE, item: it, leg: next, trip: next && next.trip, eff: next && eff(next)};
+  const known = today !== undefined, sameDay = x => dateKey(x, 'Asia/Hong_Kong') === dateKey(now, 'Asia/Hong_Kong'), fly = known && (!it || it.t === 'fly');
+  // 집에 있어도 비행이 있는 날(soon)과 오늘 비행을 마친 날(done)은 비행 없는 날과 다르다
+  const day = fly && next && sameDay(next.ds || next.dep) ? 'soon' : fly && legs.some(l => { const e = eff(l); return l.to === BASE && e.arr <= now && sameDay(e.arr) && !grounded(l.trip, l.trip.legs.indexOf(l) + 1); }) ? 'done' : '';
+  return {s: it && it.t === 'leave' ? 'leave' : it && it.t === 'off' ? 'off' : it && it.t === 'etc' ? 'etc' : known ? 'home' : 'none', day, code: BASE, item: it, leg: next, trip: next && next.trip, eff: next && eff(next)};
 }
 function fraction(l, e, now) {
   const all = distKm([l.a.lat, l.a.lon], [l.b.lat, l.b.lon]);

@@ -73,14 +73,14 @@ let asked = null; // 안드로이드가 건네주는 설치 창
 if (WEB) { window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); asked = e; }); window.addEventListener('appinstalled', () => { asked = null; }); }
 async function call(body) {
   const r = await fetch(API, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({k: KEY, ...body}), signal: AbortSignal.timeout ? AbortSignal.timeout(40000) : undefined}), j = await r.json();
-  if (j.err) throw {code: j.err, left: j.left, sec: j.sec}; return j;
+  if (j.err) throw {...j, code: j.err}; return j;
 }
 async function sql(query) {
   const mcp = await use('mcp'); if (!mcp) throw {code: 'blocked_by_policy'};
   const m = JSON.stringify(await mcp.callTool(LIVE.server, LIVE.tool, {project_id: LIVE.project, query})).match(/FLT@@([A-Za-z0-9+/=]+)@@/); if (!m) throw {code: 'tool_error'};
   return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]), c => c.charCodeAt(0))));
 }
-const owner = async p => { const j = await sql(`select flight.owner(convert_from(decode('${btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(p))))}','base64'),'UTF8')::jsonb) as r -- ${Date.now()}`); if (j.err) throw {code: j.err}; return j; };
+const owner = async p => { const j = await sql(`select flight.owner(convert_from(decode('${btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(p))))}','base64'),'UTF8')::jsonb) as r -- ${Date.now()}`); if (j.err) throw {...j, code: j.err}; return j; };
 const flatKey = v => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x));
 function take(j) {
   const changed = flatKey(j.months) !== flatKey(S.months) || flatKey(j.plans || []) !== flatKey(S.rawPlans || []);
@@ -90,9 +90,10 @@ function take(j) {
   rebuild(); render(); return changed;
 }
 async function pull() {
-  if (S.pulling || document.hidden) return; if (WEB && navigator.onLine === false) { if (!S.loaded) S.fail = '처음 한 번은 인터넷에 연결하고 열어 주세요. 그다음부터는 비행기 모드에서도 열려요.'; S.cut = true; return render(); } S.pulling = true; const had = S.at;
+  if (S.pulling || document.hidden) return; if (WEB && navigator.onLine === false) { if (!S.loaded) S.fail = '처음 한 번은 인터넷에 연결하고 열어 주세요. 그다음부터는 비행기 모드에서도 열려요.'; S.cut = true; return render(); } S.pulling = true; const had = S.at, rev = S.rev;
   try {
-    const t = S.tok, j = WEB ? await call({op: 'get', tok: t || undefined}) : await owner({op: 'get'}); if (WEB && t !== S.tok) { S.pulling = false; return; } S.at = Date.now();
+    const t = S.tok, j = WEB ? await call({op: 'get', tok: t || undefined}) : await owner({op: 'get'}); if ((WEB && t !== S.tok) || rev !== S.rev) { S.pulling = false; return; } // 받는 사이에 저장했으면 옛 답이다
+     if (!j || !j.months) throw {code: 'server'}; S.at = Date.now(); // 모양이 틀린 답으로 지금 보이는 스케줄을 지우지 않는다
     S.cut = false; S.got = S.at; if (WEB) { store.set('snap', JSON.stringify(plain(j))); store.set('got', String(S.at)); } else mirror(j);
     if (take(j) && had) toast('스케줄이 새로 바뀌었어요');
   } catch (e) {
@@ -106,20 +107,44 @@ const plain = j => ({months: j.months, live: j.live, guides: j.guides, codes: j.
 const shown = () => plain({months: S.months, live: S.srv, guides: {}, codes: S.codes, hint: S.hint, plans: S.rawPlans});
 // Claude 버전에 남겨 두는 사본. 커넥터를 허용하기 전에도 바로 보이게 한다
 async function mirror(j) { if (!S.db || !S.copy) return; for (const [m, v] of Object.entries(j.months)) if (flatKey(v) !== flatKey(S.copy[m])) await S.db.doc('roster/' + m).set(v).catch(() => {}); }
-const why = e => ({pin: `비밀번호가 맞지 않아요. ${e.left}번 더 틀리면 잠시 잠겨요.`, locked: `여러 번 틀려서 잠겼어요. ${span((e.sec || 60) * 1000)} 뒤에 다시 넣어 주세요.`, again: '비밀번호를 다시 넣어 주세요.', bad: '저장할 수 없는 내용이 있어요. 날짜와 시각을 확인해 주세요.', not_granted: '저장하려면 Supabase 연결을 허용해 주세요.', approval_required: '저장하려면 Supabase 연결을 허용해 주세요.', consent_required: '저장하려면 Supabase 연결을 허용해 주세요.'}[e && e.code] || (navigator.onLine === false ? '인터넷에 연결되면 저장할 수 있어요.' : '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.'));
-async function saveDays(map, msg) {
-  const before = {}; for (const k of Object.keys(map)) before[k] = S.raw[k];
-  await put({op: 'save', days: map});
-  toast(msg || '저장했어요', () => saveDays(Object.fromEntries(Object.entries(before).map(([k, v]) => [k, v || []])), '되돌렸어요'));
+const why = e => ({pin: `비밀번호가 맞지 않아요. ${e.left}번 더 틀리면 잠시 잠겨요.`, locked: `여러 번 틀려서 잠겼어요. ${span((e.sec || 60) * 1000)} 뒤에 다시 넣어 주세요.`, again: '비밀번호를 다시 넣어 주세요.', stay: '아직 저장하지 않았어요.', bad: '저장할 수 없는 내용이 있어요. 날짜와 시각을 확인해 주세요.', not_granted: '저장하려면 Supabase 연결을 허용해 주세요.', approval_required: '저장하려면 Supabase 연결을 허용해 주세요.', consent_required: '저장하려면 Supabase 연결을 허용해 주세요.'}[e && e.code] || (navigator.onLine === false ? '인터넷에 연결되면 저장할 수 있어요.' : '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.'));
+// 두 사람이 다른 기기에서 고쳐도 서로의 것을 모르고 덮어쓰지 않게, 고치기 시작할 때 보고 있던 내용(was)을 함께 보낸다. 그사이 바뀌었으면 서버가 저장하지 않고 clash로 알려 준다
+const seen = (ks, from) => Object.fromEntries(ks.map(k => [k, (from || S.raw)[k] || []]));
+async function saveDays(map, msg, was, add) {
+  was = was || seen(Object.keys(map));
+  for (;;) {
+    try { await put({op: 'save', days: map, was}); break; } catch (e) {
+      if (!e || e.code !== 'clash') throw e;
+      const ks = Object.keys(e.days || {}).sort(), its = l => (l.length ? l.map(mean).map(itemText) : ['비어 있음']), a = await pickSide(ks.map(k => [mdw(Date.parse(k + 'T12:00Z'), 'UTC'), its(e.days[k]), its(map[k])]), add);
+      if (!a) throw {code: 'stay'};
+      if (a === 'mine') { was = {...was, ...e.days}; continue; }
+      map = Object.fromEntries(Object.entries(map).filter(([k]) => !ks.includes(k))); const n = Object.keys(map).length; if (!n) { await pull(); toast('저장된 내용을 그대로 뒀어요'); return false; } msg = `나머지 ${n}일치를 저장했어요`;
+    }
+  }
+  const ks = Object.keys(map), back = seen(ks, was), now = seen(ks); toast(msg || '저장했어요', () => saveDays(back, '되돌렸어요', now));
 }
+// 어느 쪽을 남길지 고른다: 'mine', 'keep', 그냥 닫으면 null
+const pickSide = (rows, add) => new Promise(ok => {
+  const d = document.createElement('dialog'); d.className = 'side'; d.setAttribute('aria-labelledby', 'side-t');
+  d.innerHTML = `<form method="dialog"><h2 id="side-t" style="font-size:28px">${add ? '이미 일정이 있는 날이에요' : '그사이 내용이 바뀌었어요'}</h2><p>${add ? '' : '이 화면을 연 뒤에 다른 기기에서 먼저 저장했어요. '}어느 쪽을 남길지 골라 주세요.</p><ul>${rows.map(([t, a, b]) => `<li><b>${esc(t)}</b><dl><dt>지금 저장된 내용</dt><dd>${a.map(esc).join('<br>')}</dd><dt>넣으려는 내용</dt><dd>${b.map(esc).join('<br>')}</dd></dl></li>`).join('')}</ul><div style="display:flex;flex-wrap:wrap;gap:8px"><button class="btn" value="keep">지금 내용 그대로 두기</button><button class="btn line" value="mine">넣으려는 걸로 바꾸기</button></div></form>`;
+  d.onclose = () => { d.remove(); ok(d.returnValue || null); }; document.body.append(d); d.showModal();
+});
 // 비밀번호를 확인한 화면에서만 되는 요청. 확인한 지 오래되었으면 다시 묻는 화면으로 돌린다
 async function gate(go) { try { return await go(); } catch (e) { if (WEB && e && e.code === 'again') { S.pinNote = why(e); S.at = Date.now(); take(shown()); } throw e; } }
 // 고친 내용을 서버에 보낸다
-const put = body => gate(async () => { const j = WEB ? await call({...body, tok: S.tok}) : await owner(body); S.at = Date.now(); if (!WEB) { store.set('live', '1'); await mirror(j); } take(j); return j; });
-async function savePlan(p, msg) {
+const put = body => gate(async () => { const j = WEB ? await call({...body, tok: S.tok}) : await owner(body); S.at = Date.now(); if (!WEB) { store.set('live', '1'); await mirror(j); } S.rev = (S.rev || 0) + 1; take(j); return j; });
+async function savePlan(p, msg, was) {
   const old = p.gone ? S.rawPlans.find(x => x.id === p.gone) : p.id && S.rawPlans.find(x => x.id === p.id), had = new Set(S.rawPlans.map(x => x.id));
-  const j = await put({op: 'plan', plan: p}), now = p.gone || p.id ? null : j.plans.find(x => !had.has(x.id));
-  toast(msg || (p.gone ? '지웠어요' : '저장했어요'), old ? () => savePlan(old, '되돌렸어요') : now ? () => savePlan({gone: now.id}, '되돌렸어요') : null);
+  let j; const it = x => (x ? [`${city(x.code).name}, ${[...new Set([x.a, x.z])].map(k => mdw(Date.parse(k + 'T12:00Z'), 'UTC')).join('부터 ')}${x.z === x.a ? '' : '까지'}`, ...(x.memo ? [x.memo] : [])] : ['지움']);
+  for (;;) {
+    try { j = await put({op: 'plan', plan: p, ...(was ? {was} : {})}); break; } catch (e) {
+      if (!e || e.code !== 'clash') throw e;
+      const a = await pickSide([[city((e.plan || was).code).name, it(e.plan), it(p.gone ? null : p)]]); if (!a) throw {code: 'stay'};
+      if (a === 'keep') { await pull(); return toast('저장된 내용을 그대로 뒀어요'); } was = e.plan;
+    }
+  }
+  const now = p.gone || p.id ? null : j.plans.find(x => !had.has(x.id));
+  toast(msg || (p.gone ? '지웠어요' : '저장했어요'), old ? () => savePlan(old, '되돌렸어요', p.gone ? null : j.plans.find(x => x.id === p.id)) : now ? () => savePlan({gone: now.id}, '되돌렸어요') : null);
 }
 async function saveWord(code, w, msg) {
   const old = S.codes[code]; await put({op: 'code', word: {code, ...w}}); S.ask = '';
@@ -200,6 +225,7 @@ function words(v, now) {
     return [`${N} 지금 하늘 위`, l.to === BASE ? '홍콩으로 돌아오는 중' : `${ro(c.name)} 날아가는 중`, left > 0 ? `${about(e)}${span(left)} 뒤 도착해요. ${homeName()} 시각 ${hm(e.arr, H)}${l.b.tz !== H ? `, 현지 ${hm(e.arr, l.b.tz)}` : ''}. ${late}` : `${c.name}에 도착했을 시각이에요.`];
   }
   if (v.s === 'duty') return [`${N} 지금 ${city(v.code).name}에서`, '비행 준비 중', `${l.no} ${l.b.name}행, ${homeName()} 시각 ${hm(e.dep, H)}에 이륙할 예정이에요.${e.hk && e.hk.k === 'text' ? ` 공항 안내는 "${e.hk.ko}"예요.` : ''}`];
+  if (v.s === 'cancel') return [`${N} 지금 ${c.name}에서`, '비행이 결항됐어요', `${l.no} ${l.b.name}행이 뜨지 않아요. 바뀐 스케줄은 아직 들어오지 않았어요.`];
   if (v.s === 'turn') return [`${N} 지금 턴 비행 중`, `${c.name} 공항에서 대기 중`, `밖으로 나가지 않고 ${homeName()} 시각 ${hm(e.dep, H)}에 ${ro(l.b.name)} 돌아가요.`];
   if (v.s === 'after') return [`${N} 방금`, `${c.name}에 도착했어요`, `비행기에서 내려 퇴근하는 중이에요.`];
   if (v.s === 'stay') return [`${N} 지금 레이오버`, `${c.name}에서 쉬는 중`, `${mdw(v.stop.to, c.tz)} ${hm(v.stop.to, c.tz)}(현지)에 다시 출근해요. ${span(v.stop.to - now)} 남았어요.`];
@@ -218,7 +244,7 @@ function words(v, now) {
   if (v.s === 'off') return [`${N} 오늘`, v.item.n || '쉬는 날', nx];
   if (v.s === 'leave') return [`${N} 오늘`, `${v.item.n || '휴가'} 중`, nx];
   if (v.s === 'etc') return [`${N} 오늘`, v.item.n ? `${josa(v.item.n, '이', '가')} 있는 날` : `근무 코드 ${v.item.code}`, nx];
-  if (v.s === 'home') return [`${N} 오늘`, '비행 없는 날', nx];
+  if (v.s === 'home') return v.day === 'soon' ? [`${N} 오늘`, '비행 있는 날', `${homeName()} 시각 ${hm(l.ds || l.dep, H)}에 ${l.ds ? '출근해요' : '이륙해요'}. ${l.no} ${l.b.name}행이에요.`] : [`${N} 오늘`, v.day === 'done' ? '비행을 마쳤어요' : '비행 없는 날', nx];
   return l ? [`${N0}의 다음 비행`, `${relDay(dateKey(l.ds || l.dep, l.a.tz), now)} ${l.b.name}행`, nx] : ['오늘 스케줄이 없어요', '다음 스케줄을 넣어 주세요', WEB ? '수정 화면에서 넣을 수 있어요.' : '캡처를 올리면 Claude가 읽어서 채워요.'];
 }
 function sourceLine(v, now) {
@@ -238,7 +264,7 @@ function renderNow() {
   $('eyebrow').textContent = a; $('head').textContent = b.replace(/ (중|날)$/, '\u00a0$1'); $('sub').textContent = c;
   const cs = l && `CPA${l.no.replace(/\D/g, '')}`;
   $('cta').innerHTML = v.plan ? (v.live ? '' : '<button class="btn" id="b-now">지금으로</button>') + `<a class="btn line" href="#city-${esc(v.plan.code)}">도시 안내</a>` : !l ? '<a class="btn" href="#input">스케줄 넣기</a>' : (inWindow(l) ? `<button class="btn" id="b-live" ${S.busy ? 'disabled' : ''}>${ACT.re}${S.busy ? '확인 중' : liveOf(l) ? '새로고침' : '실시간 확인'}</button>` : '') + (S.web ? `<button class="btn line" id="b-web" ${S.busy ? 'disabled' : ''}>Claude로 검색</button>` : '') + (S.sel && !v.live ? '<button class="btn line" id="b-now">지금으로</button>' : `<a class="btn line" href="https://www.flightradar24.com/data/flights/${esc(l.no.toLowerCase())}">지도에서 추적</a>`);
-  if ($('b-live')) $('b-live').onclick = () => { S.srcs = null; refresh(l); };
+  if ($('b-live')) $('b-live').onclick = () => { S.srcs = null; if (WEB || store.get('live') === '1') pull(); refresh(l); }; // 위치만이 아니라 스케줄도 새로 받는다
   if ($('b-web')) $('b-web').onclick = () => askWeb(l);
   if ($('b-now')) $('b-now').onclick = () => { S.sel = null; S.note = ''; render(); };
   $('src').innerHTML = sourceLine(v, now);
@@ -329,7 +355,7 @@ const mid = l => l.reduce((n, x) => n + x.f, 0) / l.length;
 // 지금 입을 옷은 어느 도시, 어느 날 기준인가
 function dressFor(now) {
   const w = current(now), l = w.leg, stop = l && l.trip.stops[l.trip.legs.indexOf(l)];
-  if (w.s === 'stay' || w.s === 'after') return {code: w.code, at: now};
+  if (w.s === 'stay' || w.s === 'after' || w.s === 'cancel') return {code: w.code, at: now};
   if (w.plan) return w.s === 'back' ? {code: BASE, at: now} : {code: w.plan.code, at: Math.max(now, w.plan.from)};
   if (w.s === 'turn' || (l && l.to === BASE && (w.s === 'air' || w.s === 'duty'))) return {code: BASE, at: Math.max(now, w.eff.arr)};
   if ((w.s === 'air' || w.s === 'duty') && stop && stop.kind === 'layover') return {code: l.to, at: Math.max(now, w.eff.arr)};
@@ -394,7 +420,7 @@ function renderPack(now) {
 const KR = '대한민국', dayKo = k => { const [, m, d] = k.split('-').map(Number); return `${m}월 ${d}일 ${WD[new Date(k + 'T00:00Z').getUTCDay()]}요일`; };
 function comingUp(now) {
   const H = home(), today = dateKey(now, H), dd = k => { const n = dayDiff(today, k); return n > 0 ? `D-${n}` : '오늘'; }, out = [];
-  let kr = null; for (const t of S.trips) { const i = t.stops.findIndex(s => city(s.code).country === KR), s = t.stops[i]; if (i >= 0 && now < (s.to || t.end)) { kr = {t, s, leg: t.legs[i]}; break; } }
+  let kr = null; for (const t of S.trips) { const i = t.stops.findIndex(s => city(s.code).country === KR), s = t.stops[i]; if (i >= 0 && now < (s.to || t.end)) { if (t.legs.slice(0, i + 1).some(l => liveNow(l).cancel)) continue; kr = {t, s, leg: t.legs[i]}; break; } }
   const kp = S.plans.find(p => p.kr && now < p.to);
   if (kp && (!kr || kp.from < liveNow(kr.leg).arr)) out.push(now >= kp.from ? ['한국에 오는 날', '지금 한국', `${dayKo(kp.z)}${kp.zt ? ' ' + kp.zt : ''}까지 있어요.`] : ['한국에 오는 날', dd(kp.a), `${dayKo(kp.a)}${kp.at ? ` ${kp.at} 도착` : ''}, ${kp.a === kp.z ? '하루 있어요.' : `${dayKo(kp.z)}까지 있어요.`}`]);
   else if (!kr) out.push(['한국에 오는 날', '아직 없어요', '저장된 스케줄에는 더 없어요.']);
@@ -523,18 +549,18 @@ function renderInput(force) {
   if (S.url) $('b-url').onclick = async () => { try { await navigator.clipboard.writeText(S.url); toast('주소를 복사했어요'); } catch { toast('주소를 길게 눌러 복사해 주세요'); } };
   const drop = $('drop'); if (drop) { $('shots').onchange = e => readShots([...e.target.files]);
   drop.ondragover = e => e.preventDefault(); drop.ondrop = e => { e.preventDefault(); readShots([...e.dataTransfer.files]); }; }
-  $('b-add').onclick = () => editDay('', [], (it, k, n) => saveDays({[k]: it}, n).then(() => askNew({[k]: it})));
+  $('b-add').onclick = () => editDay('', [], (it, k, n) => saveDays({[k]: it}, n, {[k]: []}, true).then(ok => ok === false || askNew({[k]: it})));
   setPrefs();
-  if (S.draft) { $('d-save').onclick = async () => { const d = S.draft, gap = Object.keys(d).sort().find(k => d[k].some(x => x.t === 'fly' && !x.no)); if (gap) { const [, m, n] = gap.split('-').map(Number); toast(`${m}월 ${n}일 편명을 먼저 골라 주세요`); return el.querySelector(`[data-dr="${gap}"]`).focus(); } try { await saveDays(d, `${Object.keys(d).length}일치를 저장했어요`); dropDraft(); askNew(d); S.month = Object.keys(d).sort()[0].slice(0, 7); } catch (e) { toast(why(e)); } renderInput(true); }; $('d-drop').onclick = () => { dropDraft(); renderInput(true); }; }
+  if (S.draft) { $('d-save').onclick = async () => { const d = S.draft, gap = Object.keys(d).sort().find(k => d[k].some(x => x.t === 'fly' && !x.no)); if (gap) { const [, m, n] = gap.split('-').map(Number); toast(`${m}월 ${n}일 편명을 먼저 골라 주세요`); return el.querySelector(`[data-dr="${gap}"]`).focus(); } try { if (await saveDays(d, `${Object.keys(d).length}일치를 저장했어요`, S.base) !== false) askNew(d); dropDraft(); S.month = Object.keys(d).sort()[0].slice(0, 7); } catch (e) { toast(why(e)); } renderInput(true); }; $('d-drop').onclick = () => { dropDraft(); renderInput(true); }; }
   el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { S.month = b.dataset.m; renderInput(true); });
-  el.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => editDay(b.dataset.ed, S.raw[b.dataset.ed], (it, k, n) => saveDays({[b.dataset.ed]: it}, n).then(() => askNew({[b.dataset.ed]: it}))));
+  el.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => { const k = b.dataset.ed, was = seen([k]); editDay(k, S.raw[k], (it, _, n) => saveDays({[k]: it}, n, was).then(ok => ok === false || askNew({[k]: it}))); });
   el.querySelectorAll('[data-dr]').forEach(b => b.onclick = () => editDay(b.dataset.dr, S.draft[b.dataset.dr], Object.assign(it => { S.draft[b.dataset.dr] = it; if (S.doubt) delete S.doubt[b.dataset.dr]; renderInput(true); }, {draft: 1})));
 }
 function draftBox() {
   const ks = Object.keys(S.draft), n = ks.filter(k => ((S.doubt || {})[k] || []).length).length, ch = ks.filter(k => S.raw[k] && !sameDay(S.raw[k], S.draft[k])).length, M = l => l.map(m => `${+m.slice(0, 4)}년 ${+m.slice(5)}월`).join(', ');
   return `<div id="draft" style="margin-top:40px"><h2 tabindex="-1">읽은 내용을 확인해 주세요</h2><p class="lead">${ks.length}일치예요. ${n ? `<b>${n}일은 잘 안 보여서 표시해 뒀어요.</b> 사진과 견주어 주세요.` : '사진과 같은지 한 번만 봐 주세요.'}${ch ? ` 저장하면 ${ch}일이 바뀌어요.` : ''}</p>${S.guess ? `<p class="late" style="margin-top:8px">사진에 달 이름이 없어서 ${M(S.guess)}로 읽었어요. 다르면 버리고, 달 이름이 보이게 다시 올려 주세요.</p>` : ''}${S.small ? '<p class="late" style="margin-top:8px">사진이 작아서 잘못 읽었을 수 있어요. 원본 캡처를 올리면 더 정확해요.</p>' : ''}<ul class="days read">${draftRows()}</ul><p style="display:flex;gap:8px;margin-top:16px"><button class="btn" id="d-save">저장</button><button class="btn line" id="d-drop">버리기</button></p></div>`;
 }
-const dropDraft = () => { S.draft = S.doubt = S.guess = null; S.small = false; S.shotNote = ''; };
+const dropDraft = () => { S.draft = S.doubt = S.guess = S.base = null; S.small = false; S.shotNote = ''; };
 async function savePref(p) { if (WEB) { S.prefs = {...S.prefs, ...p}; store.set('prefs', JSON.stringify(S.prefs)); inputKey = ''; return toast('저장했어요'); } if (!S.db) return; try { await S.db.doc('prefs/main').set({...S.prefs, ...p}); toast('저장했어요'); } catch { toast('저장하지 못했어요.'); } }
 // 이미 아는 구간은 그 시간을, 모르는 구간은 거리로 비행시간을 어림한다
 const block = (f, t) => { const k = S.legs.find(l => l.from === f && l.to === t); if (k) return Math.round((k.arr - k.dep) / MIN); const a = city(f), b = city(t); return a.lat == null || b.lat == null ? 180 : Math.round((distKm([a.lat, a.lon], [b.lat, b.lon]) / 820 * 60 + 45) / 5) * 5; };
@@ -565,7 +591,7 @@ async function readHere(files) {
     // 사진 끝에서 하루가 잘렸으면, 저장된 날에 같은 비행이 다 있을 때 저장된 쪽을 그대로 둔다
     for (const x of r.days) { const old = S.raw[x.date] || [], its = d[x.date] || []; if ((x.open || x.part) && old.length > its.length && its.every(i => old.some(o => o.t === i.t && o.no === i.no && (!i.ds || i.ds === o.ds) && (!i.de || i.de === o.de)))) { d[x.date] = old; x.why = []; } else if (!x.miss && old.length && sameDay(old, its)) x.why = []; }
     const doubt = Object.fromEntries(r.days.filter(x => x.why.length && d[x.date]).map(x => [x.date, x.why])); await findDraft(d, doubt, say);
-    if (!can()) return; S.draft = d; S.doubt = doubt; S.guess = r.guess; S.small = r.small;
+    if (!can()) return; S.draft = d; S.base = seen(Object.keys(d)); S.doubt = doubt; S.guess = r.guess; S.small = r.small;
     S.shotNote = r.miss ? `다 읽었어요. ${r.miss}장에서는 근무표를 찾지 못했어요.` : '다 읽었어요. 아래에서 확인해 주세요.';
   } catch (e) { S.shotNote = {load: '읽는 도구를 받지 못했어요. 인터넷 연결을 확인하고 다시 골라 주세요.', image: '이 파일은 열 수 없어요. 캡처한 사진을 올려 주세요.', none: '사진에서 근무표를 찾지 못했어요. 표가 잘 보이게 캡처해서 다시 올려 주세요.'}[e && e.code] || '사진을 읽지 못했어요. 다시 한번 골라 주세요.'; }
   finally { S.busy = false; if (typeof READ !== 'undefined') READ.stop(); }
@@ -582,7 +608,7 @@ async function readShots(files) {
 Rules: "L" after a time means local time and is not part of the time. "+1" means the next day: set the matching Plus field to 1, else 0. The date is the roster row's date. A row without a date belongs to the date above it. Blank days are listed with an empty items array. In the phone app the two times are duty start and duty end, never departure and arrival, so leave dep and arr empty there. Leave unknown fields as "". Images may overlap: list each date once. Never invent a value.
 Reply with only this JSON: {"days":[{"date":"2025-03-04","items":[{"type":"flight","no":"CX123","from":"HKG","to":"AAA","ac":"33A","sd":"","dutyStart":"08:00","dep":"","depPlus":0,"arr":"","arrPlus":0,"dutyEnd":"14:30","dutyEndPlus":0}]},{"date":"2025-03-05","items":[]},{"date":"2025-03-06","items":[{"type":"code","code":"G"}]}]}`, {images: files, cache: false});
     const d = clean(raw); if (!Object.keys(d).length) throw {code: 'invalid_json'};
-    const doubt = {}; await findDraft(d, doubt, say); S.draft = d; S.doubt = doubt; S.guess = null; S.shotNote = '다 읽었어요. 아래에서 확인해 주세요.';
+    const doubt = {}; await findDraft(d, doubt, say); S.draft = d; S.base = seen(Object.keys(d)); S.doubt = doubt; S.guess = null; S.shotNote = '다 읽었어요. 아래에서 확인해 주세요.';
   } catch (e) { S.shotNote = {rate_limited: 'Claude 사용 한도에 걸렸어요. 나중에 다시 올려 주세요.', not_granted: 'Claude 사용을 허용해야 캡처를 읽을 수 있어요.', image_rejected: '이 파일은 읽을 수 없어요. PNG나 JPG 캡처를 올려 주세요.'}[e && e.code] || '스케줄을 읽지 못했어요. 표가 잘 보이는 캡처로 다시 올려 주세요.'; }
   renderInput(true);
 }
@@ -672,7 +698,7 @@ function editDay(date, items, done) {
 // ── 놀러 가는 날 ──
 function editPlan(p, o) {
   const d = $('dlg'), kor = Object.keys(CITIES).filter(c => city(c).country === KR), far = [...Object.keys(CITIES), ...Object.keys(window.EXTRA)].filter(c => c !== BASE && !kor.includes(c)).sort((a, b) => city(a).name.localeCompare(city(b).name, 'ko')).filter((c, i, l) => !i || city(c).name !== city(l[i - 1]).name);
-  const today = dateKey(Date.now(), 'Asia/Hong_Kong'), x = p ? {id: p.id, code: p.code, a: p.a, at: p.at, z: p.z, zt: p.zt, memo: p.memo, own: p.own} : {code: o && o.kr === false ? '' : 'ICN', a: (o && o.a) || '', at: '', z: (o && o.a) || '', zt: '', memo: '', own: true};
+  const today = dateKey(Date.now(), 'Asia/Hong_Kong'), was = p && S.rawPlans.find(q => q.id === p.id), x = p ? {id: p.id, code: p.code, a: p.a, at: p.at, z: p.z, zt: p.zt, memo: p.memo, own: p.own} : {code: o && o.kr === false ? '' : 'ICN', a: (o && o.a) || '', at: '', z: (o && o.a) || '', zt: '', memo: '', own: true};
   let kr = !x.code ? false : kor.includes(x.code), sure = false;
   const grab = () => { for (const n of ['code', 'a', 'at', 'z', 'zt', 'memo']) if ($('n-' + n)) x[n] = $('n-' + n).value.trim(); const r = d.querySelector('[name=who]:checked'); if (r) x.own = r.value === 'own'; };
   const draw = msg => {
@@ -687,10 +713,10 @@ function editPlan(p, o) {
     d.querySelectorAll('[data-kr]').forEach(b => b.onclick = () => { grab(); const k = b.dataset.kr === '1'; if (k !== kr) { kr = k; x.code = kr ? 'ICN' : ''; } draw(); });
     $('n-a').onchange = () => { grab(); if (!x.z || x.z < x.a) { x.z = x.a; $('n-z').value = x.a; } $('n-z').min = x.a; };
     $('n-no').onclick = () => d.close();
-    if ($('n-del')) $('n-del').onclick = async () => { grab(); if (!sure) { sure = true; return draw(); } $('n-del').disabled = true; try { await savePlan({gone: p.id}); if (S.sel === p.key) { S.sel = null; render(); } d.close(); } catch (e) { fail(e); } };
+    if ($('n-del')) $('n-del').onclick = async () => { grab(); if (!sure) { sure = true; return draw(); } $('n-del').disabled = true; try { await savePlan({gone: p.id}, '', was); if (S.sel === p.key) { S.sel = null; render(); } d.close(); } catch (e) { fail(e); } };
     $('n-ok').onclick = async () => {
       grab(); if (!x.code) return draw('도시를 골라 주세요.'); if (!x.a || !x.z) return draw('날짜를 골라 주세요.'); if (x.z < x.a) return draw('떠나는 날이 도착하는 날보다 빨라요.'); if (x.a === x.z && x.at && x.zt && x.zt <= x.at) return draw('떠나는 시각이 도착 시각보다 빨라요.');
-      $('n-ok').disabled = true; try { await savePlan(x); d.close(); S.month = x.a.slice(0, 7); if (V.name === 'input') renderInput(true); } catch (e) { fail(e); }
+      $('n-ok').disabled = true; try { await savePlan(x, '', was); d.close(); S.month = x.a.slice(0, 7); if (V.name === 'input') renderInput(true); } catch (e) { fail(e); }
     };
   };
   const fail = e => { if (!can()) { d.close(); location.hash = '#input'; renderInput(true); } else draw(why(e)); };
@@ -794,6 +820,7 @@ function route() {
   for (const n of ['now', 'plan', 'city', 'input']) $('v-' + n).hidden = n !== V.name;
   document.querySelectorAll('.top nav a').forEach(a => a.dataset.v === V.name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   $('cities').innerHTML = ''; window.scrollTo(0, 0); render();
+  if (V.name === 'input' && S.at && Date.now() - S.at > 20000 && (WEB || store.get('live') === '1')) pull(); // 고치기 전에 다른 기기에서 바뀐 것을 먼저 받는다
 }
 function render() { showBar(); V.name === 'now' ? renderNow() : V.name === 'plan' ? renderPlan() : V.name === 'city' ? renderCity(V.code) : renderInput(); }
 const ro1 = new ResizeObserver(() => { if (lastMap && V.name === 'now') { paint(lastMap); if ($('roads')) drawRoads($('roads'), skyRoads); } }); ro1.observe($('hero'));
