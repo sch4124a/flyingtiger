@@ -66,11 +66,29 @@ async function shelf() {
     if (APPED && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     const go = () => { if (g.active) g.active.postMessage('fonts'); if (S.at && !store.get('off')) { store.set('off', '1'); toast('이제 비행기 모드에서도 열려요'); } };
     if (navigator.serviceWorker.controller) setTimeout(go, 3000); else navigator.serviceWorker.addEventListener('controllerchange', () => setTimeout(go, 1500), {once: true});
-  } catch {}
+  } catch (e) { oops('shelf', e); }
 }
 const APPED = navigator.standalone === true || matchMedia('(display-mode:standalone)').matches;
 let asked = null; // 안드로이드가 건네주는 설치 창
 if (WEB) { window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); asked = e; }); window.addEventListener('appinstalled', () => { asked = null; }); }
+// ── 오류 기록 ──
+// 이 페이지에서 난 오류를 서버에 남겨 두면, 알려 주지 않아도 찾아서 고칠 수 있다. 어디서 어떤 오류였는지와 화면 버전, 기기 종류만 보내고
+// 주소, 스케줄, 넣은 글자는 보내지 않는다(서버도 한 번 더 거른다). 연결이 끊긴 것과 비밀번호를 틀린 것처럼 늘 있는 일은 남기지 않는다
+const told = new Set(), USUAL = ['again', 'pin', 'locked', 'clash', 'stay', 'key', 'net'], NET = /fetch|load failed|network|abort|cancel|time[d-]? ?out|connection|hostname|could not connect/i;
+const bare = t => String(t || '').replace(/["'`\u2018-\u201d\u00ab].*["'`\u2018-\u201d\u00bb]/s, '_').replace(/\S*[^A-Za-z\s.,:;()_-]\S*/g, '#').replace(/\b[A-Z]{2,4}\b/g, '#').slice(0, 120);
+const DEV = (u => { const i = /(?:iPhone|iPad).*? OS (\d+)/.exec(u), a = /Android (\d+)/.exec(u); return `${i ? 'iOS ' + i[1] : a ? 'Android ' + a[1] : 'PC'} ${/KAKAOTALK/i.test(u) ? 'Kakao' : /SamsungBrowser/.test(u) ? 'Samsung' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Safari/.test(u) ? 'Safari' : 'etc'}${APPED ? ' app' : ''}`; })(navigator.userAgent);
+let due = [], soon; if (WEB) try { const l = JSON.parse(store.get('oops')); if (Array.isArray(l)) due = l; } catch {}
+function oops(at, e, src) {
+  const code = e && typeof e.code === 'string' ? e.code : '', w = /\b((?:app|logic|wear|cities|map|read)\.js)[^:\s)]*:(\d+):(\d+)/.exec(src || (e && e.stack) || '') || [];
+  if (!WEB || !KEY || told.size > 4 || USUAL.includes(code) || (!code && (NET.test(`${e && e.name} ${e && e.message}`) || (at === 'page' && !w[1])))) return;
+  const r = {at, v: VER, f: w[1] || '', l: +w[2] || 0, c: +w[3] || 0, n: code || (e && e.name) || typeof e, m: bare(e && e.message), d: DEV, s: /^#(plan|city|input)/.exec(location.hash)?.[1] || 'now'}, k = [at, r.f, r.l, r.c, r.n].join(); if (told.has(k)) return;
+  told.add(k); due = [...due, r].slice(-5); store.set('oops', JSON.stringify(due)); clearTimeout(soon); soon = setTimeout(tell, 1500);
+}
+async function tell() {
+  if (!due.length || navigator.onLine === false) return; const list = due; due = []; store.set('oops', '');
+  try { await call({op: 'log', list}); } catch (e) { if (!(e && e.code)) { due = [...list, ...due].slice(-5); store.set('oops', JSON.stringify(due)); } }
+}
+if (WEB) { window.addEventListener('error', e => oops('page', e.error || {name: 'Error', message: e.message}, e.error ? '' : `${e.filename}:${e.lineno}:${e.colno}`)); window.addEventListener('unhandledrejection', e => oops('page', e.reason)); }
 async function call(body) {
   const r = await fetch(API, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({k: KEY, ...body}), signal: AbortSignal.timeout ? AbortSignal.timeout(40000) : undefined}), j = await r.json();
   if (j.err) throw {...j, code: j.err}; return j;
@@ -95,8 +113,9 @@ async function pull() {
     const t = S.tok, j = WEB ? await call({op: 'get', tok: t || undefined}) : await owner({op: 'get'}); if ((WEB && t !== S.tok) || rev !== S.rev) { S.pulling = false; return; } // 받는 사이에 저장했으면 옛 답이다
      if (!j || !j.months) throw {code: 'server'}; S.at = Date.now(); // 모양이 틀린 답으로 지금 보이는 스케줄을 지우지 않는다
     S.cut = false; S.got = S.at; if (WEB) { store.set('snap', JSON.stringify(plain(j))); store.set('got', String(S.at)); } else mirror(j);
-    if (take(j) && had) toast('스케줄이 새로 바뀌었어요');
+    if (take(j) && had) toast('스케줄이 새로 바뀌었어요'); tell();
   } catch (e) {
+    oops('pull', e);
     if (WEB && e && e.code === 'key') { S.fail = '이 링크는 더 이상 쓸 수 없어요. 새 링크를 받아 주세요.'; S.loaded = false; store.set('snap', ''); render(); }
     else if (WEB) { S.cut = !(e && e.code && e.code !== 'server'); if (!S.loaded) S.fail = '서버에 연결하지 못했어요. 1분마다 다시 시도할게요.'; render(); }
   }
@@ -130,9 +149,9 @@ const pickSide = (rows, add) => new Promise(ok => {
   d.onclose = () => { d.remove(); ok(d.returnValue || null); }; document.body.append(d); d.showModal();
 });
 // 비밀번호를 확인한 화면에서만 되는 요청. 확인한 지 오래되었으면 다시 묻는 화면으로 돌린다
-async function gate(go) { try { return await go(); } catch (e) { if (WEB && e && e.code === 'again') { S.pinNote = why(e); S.at = Date.now(); take(shown()); } throw e; } }
+async function gate(at, go) { try { return await go(); } catch (e) { oops(at, e); if (WEB && e && e.code === 'again') { S.pinNote = why(e); S.at = Date.now(); take(shown()); } throw e; } }
 // 고친 내용을 서버에 보낸다
-const put = body => gate(async () => { const j = WEB ? await call({...body, tok: S.tok}) : await owner(body); S.at = Date.now(); if (!WEB) { store.set('live', '1'); await mirror(j); } S.rev = (S.rev || 0) + 1; take(j); return j; });
+const put = body => gate(body.op, async () => { const j = WEB ? await call({...body, tok: S.tok}) : await owner(body); S.at = Date.now(); if (!WEB) { store.set('live', '1'); await mirror(j); } S.rev = (S.rev || 0) + 1; take(j); return j; });
 async function savePlan(p, msg, was) {
   const old = p.gone ? S.rawPlans.find(x => x.id === p.gone) : p.id && S.rawPlans.find(x => x.id === p.id), had = new Set(S.rawPlans.map(x => x.id));
   let j; const it = x => (x ? [`${city(x.code).name}, ${[...new Set([x.a, x.z])].map(k => mdw(Date.parse(k + 'T12:00Z'), 'UTC')).join('부터 ')}${x.z === x.a ? '' : '까지'}`, ...(x.memo ? [x.memo] : [])] : ['지움']);
@@ -593,7 +612,7 @@ async function readHere(files) {
     const doubt = Object.fromEntries(r.days.filter(x => x.why.length && d[x.date]).map(x => [x.date, x.why])); await findDraft(d, doubt, say);
     if (!can()) return; S.draft = d; S.base = seen(Object.keys(d)); S.doubt = doubt; S.guess = r.guess; S.small = r.small;
     S.shotNote = r.miss ? `다 읽었어요. ${r.miss}장에서는 근무표를 찾지 못했어요.` : '다 읽었어요. 아래에서 확인해 주세요.';
-  } catch (e) { S.shotNote = {load: '읽는 도구를 받지 못했어요. 인터넷 연결을 확인하고 다시 골라 주세요.', image: '이 파일은 열 수 없어요. 캡처한 사진을 올려 주세요.', none: '사진에서 근무표를 찾지 못했어요. 표가 잘 보이게 캡처해서 다시 올려 주세요.'}[e && e.code] || '사진을 읽지 못했어요. 다시 한번 골라 주세요.'; }
+  } catch (e) { oops('photo', e); S.shotNote = {load: '읽는 도구를 받지 못했어요. 인터넷 연결을 확인하고 다시 골라 주세요.', image: '이 파일은 열 수 없어요. 캡처한 사진을 올려 주세요.', none: '사진에서 근무표를 찾지 못했어요. 표가 잘 보이게 캡처해서 다시 올려 주세요.'}[e && e.code] || '사진을 읽지 못했어요. 다시 한번 골라 주세요.'; }
   finally { S.busy = false; if (typeof READ !== 'undefined') READ.stop(); }
   renderInput(true); if (S.draft) toDraft();
 }
@@ -618,7 +637,7 @@ const hkSide = x => (x.from === BASE ? 'dep' : x.to === BASE ? 'arr' : '');
 async function findNo(x, day) {
   const c = {...x, date: day, est: [...(x.est || [])]}, k = hkSide(x); fillTimes([c], city, block);
   const q = {day, from: x.from, to: x.to}; if (k && c[k] && c[k + 'Off'] >= 0) { q[k] = c[k]; q[k + 'Off'] = +c[k + 'Off'] || 0; q.rough = c.est.includes(k); }
-  const r = await gate(() => (WEB ? call({op: 'find', q, tok: S.tok}) : owner({op: 'find', q}))); return {...r, timed: !!q[k], rough: !!q.rough, key: findKey(x, day)};
+  const r = await gate('find', () => (WEB ? call({op: 'find', q, tok: S.tok}) : owner({op: 'find', q}))); return {...r, timed: !!q[k], rough: !!q.rough, key: findKey(x, day)};
 }
 const findKey = (x, day) => [day, x.from, x.to, ...['ds', 'dep', 'arr', 'de'].map(k => x[k] || '')].join();
 // 고른 비행의 편명을 넣고, 홍콩 쪽 시각을 몰랐으면 운항표 시각으로 채운다
